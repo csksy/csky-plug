@@ -1,4 +1,4 @@
-version = 63
+version = 25
 
 android {
     buildFeatures {
