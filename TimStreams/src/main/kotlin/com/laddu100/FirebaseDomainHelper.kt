@@ -39,7 +39,7 @@ object FirebaseDomainHelper {
             lastLoadTime = now
             everLoadedSuccessfully = true
         } catch (e: Exception) {
-            Log.e(TAG, "load: failed - ${e.message}")
+            Log.e(TAG, "load: ${e.message}")
             lastLoadTime = now
         }
     }
