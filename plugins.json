@@ -1,0 +1,826 @@
+[
+    {
+        "url": "https://raw.githubusercontent.com/csksy/csky-plug/builds/AniChan.cs3",
+        "status": 1,
+        "version": 10,
+        "name": "AniChan",
+        "internalName": "AniChan",
+        "authors": [
+            "csksy"
+        ],
+        "description": "Watch Anime in HD with Sub, Dub and Hardsub",
+        "fileSize": 38369,
+        "repositoryUrl": "https://github.com/csksy/csky-plug",
+        "language": "en",
+        "tvTypes": [
+            "Anime",
+            "AnimeMovie"
+        ],
+        "iconUrl": "https://www.google.com/s2/favicons?domain=anichan.net&sz=%size%",
+        "apiVersion": 1,
+        "fileHash": "sha256-ad9dc41acc2e731dce60567707b59986932a57b66e57040591bdcf51f6c09abd"
+    },
+    {
+        "url": "https://raw.githubusercontent.com/csksy/csky-plug/builds/AniKotoAnime.cs3",
+        "status": 1,
+        "version": 14,
+        "name": "AniKotoAnime",
+        "internalName": "AniKotoAnime",
+        "authors": [
+            "KSHITIJ8473"
+        ],
+        "description": "AniKoto Anime - Watch Anime Sub & Dub in HD",
+        "fileSize": 43137,
+        "repositoryUrl": "https://github.com/csksy/csky-plug",
+        "language": "en",
+        "tvTypes": [
+            "Anime",
+            "AnimeMovie",
+            "OVA"
+        ],
+        "iconUrl": "https://anikototv.to/AnikotoTheme/assets/images/favicon.png",
+        "apiVersion": 1,
+        "fileHash": "sha256-21bb1b7ce5a8f4daa11a52ecd94de43e58d217740a5b3e90857659e4237bf58b"
+    },
+    {
+        "url": "https://raw.githubusercontent.com/csksy/csky-plug/builds/AnimeCube.cs3",
+        "status": 1,
+        "version": 1,
+        "name": "AnimeCube",
+        "internalName": "AnimeCube",
+        "authors": [
+            "KSHITIJ8473"
+        ],
+        "description": "AnimeCube - Donghua series and movies with sub and dub",
+        "fileSize": 25672,
+        "repositoryUrl": "https://github.com/csksy/csky-plug",
+        "language": "en",
+        "tvTypes": [
+            "Anime",
+            "AnimeMovie",
+            "Movie"
+        ],
+        "iconUrl": "https://animecube.live/android-chrome-192x192.png",
+        "apiVersion": 1,
+        "fileHash": "sha256-2df52c01b4d0764e42521b17664c5ec1893faaa20dd9904021586892e2b9eb79"
+    },
+    {
+        "url": "https://raw.githubusercontent.com/csksy/csky-plug/builds/AnimeStream.cs3",
+        "status": 1,
+        "version": 2,
+        "name": "AnimeStream",
+        "internalName": "AnimeStream",
+        "authors": [
+            "KSHITIJ8473"
+        ],
+        "description": "AnimeStream - anime series and movies with sub and dub audio",
+        "fileSize": 33743,
+        "repositoryUrl": "https://github.com/csksy/csky-plug",
+        "language": "en",
+        "tvTypes": [
+            "Anime",
+            "AnimeMovie"
+        ],
+        "iconUrl": "https://anime.uniquestream.net/favicon.ico",
+        "apiVersion": 1,
+        "fileHash": "sha256-3f94479606e0d728adc145aafc1cc2f4b58b312635305591473cec71a8e403a9"
+    },
+    {
+        "url": "https://raw.githubusercontent.com/csksy/csky-plug/builds/AnimeWorldIndia.cs3",
+        "status": 1,
+        "version": 5,
+        "name": "AnimeWorldIndia",
+        "internalName": "AnimeWorldIndia",
+        "authors": [
+            "csksy"
+        ],
+        "description": "Anime World India - Hindi, Tamil, Telugu Anime & Cartoons with multi-audio",
+        "fileSize": 54997,
+        "repositoryUrl": "https://github.com/csksy/csky-plug",
+        "language": "en",
+        "tvTypes": [
+            "Anime",
+            "AnimeMovie",
+            "Cartoon"
+        ],
+        "iconUrl": "https://watchanimeworld.top/wp-content/uploads/AW_Smiley.png",
+        "apiVersion": 1,
+        "fileHash": "sha256-996f8155aae4aa898b7a8ebecb9395aa51e55236bf9993913d19c1ff7cff2652"
+    },
+    {
+        "url": "https://raw.githubusercontent.com/csksy/csky-plug/builds/Animo.cs3",
+        "status": 1,
+        "version": 18,
+        "name": "Animo",
+        "internalName": "Animo",
+        "authors": [
+            "raghav"
+        ],
+        "description": "Anime(sub,dub)",
+        "fileSize": 44157,
+        "repositoryUrl": "https://github.com/csksy/csky-plug",
+        "language": "en",
+        "tvTypes": [
+            "Anime",
+            "AnimeMovie",
+            "OVA"
+        ],
+        "iconUrl": "https://4animo.xyz/logo.png",
+        "apiVersion": 1,
+        "fileHash": "sha256-c5fb75fe2877fed72b4c73b35a2371f8a71a71e5ce97c412ede48dccf4e28a5c"
+    },
+    {
+        "url": "https://raw.githubusercontent.com/csksy/csky-plug/builds/AnimoTvSlash.cs3",
+        "status": 1,
+        "version": 4,
+        "name": "AnimoTvSlash",
+        "internalName": "AnimoTvSlash",
+        "authors": [
+            "KSHITIJ8473"
+        ],
+        "description": "Watch Anime Online Free in HD (Sub & Dub)",
+        "fileSize": 65606,
+        "repositoryUrl": "https://github.com/csksy/csky-plug",
+        "language": "en",
+        "tvTypes": [
+            "Anime",
+            "AnimeMovie",
+            "OVA"
+        ],
+        "iconUrl": "https://animotvslash.org/wp-content/uploads/2025/10/Cropped_Image__2_-removebg-preview-1.png",
+        "apiVersion": 1,
+        "fileHash": "sha256-0d82bdedbbdc7aa2578931ab65775b5a65e4ebdb54aed22a855f53c940aedb9d"
+    },
+    {
+        "url": "https://raw.githubusercontent.com/csksy/csky-plug/builds/AniShows.cs3",
+        "status": 1,
+        "version": 8,
+        "name": "AniShows",
+        "internalName": "AniShows",
+        "authors": [
+            "KSHITIJ8473"
+        ],
+        "description": "Anime & TV/Movie streaming",
+        "fileSize": 544843,
+        "repositoryUrl": "https://github.com/csksy/csky-plug",
+        "language": "en",
+        "tvTypes": [
+            "Anime",
+            "AnimeMovie",
+            "OVA",
+            "TvSeries",
+            "Movie"
+        ],
+        "iconUrl": "https://anishows.org/icon.svg",
+        "apiVersion": 1,
+        "fileHash": "sha256-0cd2f9cf823fd928ca4f661b1aeb002dac2cc9ec0a6394ea6ad5ec5e0bf9ec6d"
+    },
+    {
+        "url": "https://raw.githubusercontent.com/csksy/csky-plug/builds/AniSnatch.cs3",
+        "status": 1,
+        "version": 4,
+        "name": "AniSnatch",
+        "internalName": "AniSnatch",
+        "authors": [
+            "csksy"
+        ],
+        "description": "Anime with Sub and Dub - 16 sources, real episode titles, multi-language subtitles, Hindi dub, multi-audio",
+        "fileSize": 58381,
+        "repositoryUrl": "https://github.com/csksy/csky-plug",
+        "language": "en",
+        "tvTypes": [
+            "Anime",
+            "AnimeMovie",
+            "OVA"
+        ],
+        "iconUrl": "https://www.google.com/s2/favicons?domain=anisnatch.to&sz=%size%",
+        "apiVersion": 1,
+        "fileHash": "sha256-ea29437337788f244dfccc14e3eecd5737d0b3319b0cca59605b14030b8e81bf"
+    },
+    {
+        "url": "https://raw.githubusercontent.com/csksy/csky-plug/builds/AniWaves.cs3",
+        "status": 1,
+        "version": 6,
+        "name": "AniWaves",
+        "internalName": "AniWaves",
+        "authors": [
+            "raghav"
+        ],
+        "description": "720p sub and dub anime",
+        "fileSize": 38524,
+        "repositoryUrl": "https://github.com/csksy/csky-plug",
+        "language": "en",
+        "tvTypes": [
+            "Anime",
+            "AnimeMovie",
+            "OVA"
+        ],
+        "iconUrl": "https://aniwaves.ru/assets/images/aniwave.png",
+        "apiVersion": 1,
+        "fileHash": "sha256-9bc958ff0969e4c7720dcf586fccd8fbc966e592b7d26fd1d8ba5b94d4b6b084"
+    },
+    {
+        "url": "https://raw.githubusercontent.com/csksy/csky-plug/builds/BikiniFlix.cs3",
+        "status": 1,
+        "version": 2,
+        "name": "BikiniFlix",
+        "internalName": "BikiniFlix",
+        "authors": [
+            "KSHITIJ8473"
+        ],
+        "description": "BikiniFlix - Movies, TV Shows & Anime with multi-audio and subtitles",
+        "fileSize": 41480,
+        "repositoryUrl": "https://github.com/csksy/csky-plug",
+        "language": "en",
+        "tvTypes": [
+            "Movie",
+            "TvSeries",
+            "Anime"
+        ],
+        "iconUrl": "https://bikiniflix.xyz/bikiniflix-mark.png",
+        "apiVersion": 1,
+        "fileHash": "sha256-2e74865b18f9d373895c1639592942c7ff268295d8595c511a5aadcfd14da824"
+    },
+    {
+        "url": "https://raw.githubusercontent.com/csksy/csky-plug/builds/Bingr.cs3",
+        "status": 1,
+        "version": 1,
+        "name": "Bingr",
+        "internalName": "Bingr",
+        "authors": [
+            "csksy"
+        ],
+        "description": "Bingr \u2014 Stream Movies, Shows & Anime with multi-audio and subtitles",
+        "fileSize": 80470,
+        "repositoryUrl": "https://github.com/csksy/csky-plug",
+        "language": "en",
+        "tvTypes": [
+            "Movie",
+            "TvSeries",
+            "Anime",
+            "AnimeMovie"
+        ],
+        "iconUrl": "https://bingr.one/favicon.svg",
+        "apiVersion": 1,
+        "fileHash": "sha256-215b12b816d9260deceec9bb6f1e2711cd04fefc4867dcb21e664b4416fb67a3"
+    },
+    {
+        "url": "https://raw.githubusercontent.com/csksy/csky-plug/builds/BollyFlix.cs3",
+        "status": 1,
+        "version": 3,
+        "name": "BollyFlix",
+        "internalName": "BollyFlix",
+        "authors": [
+            "csksy"
+        ],
+        "description": "BollyFlix - Download Bollywood, Hollywood, Dual Audio, Multi Audio Movies & Web Series in 480p, 720p, 1080p",
+        "fileSize": 43564,
+        "repositoryUrl": "https://github.com/csksy/csky-plug",
+        "language": "hi",
+        "tvTypes": [
+            "Movie",
+            "TvSeries"
+        ],
+        "iconUrl": "https://bollyflix.free/wp-content/uploads/2020/02/favicon.ico",
+        "apiVersion": 1,
+        "fileHash": "sha256-390d5635abe744b3ca1a8a5d61720acf63415dbc9ca290c85bb5d877d9066311"
+    },
+    {
+        "url": "https://raw.githubusercontent.com/csksy/csky-plug/builds/CinemaLux.cs3",
+        "status": 1,
+        "version": 1,
+        "name": "CinemaLux",
+        "internalName": "CinemaLux",
+        "authors": [
+            "csksy"
+        ],
+        "description": "CinemaLux - Download 4K Movies and TV Shows in 1080p, 720p with Multi Audio",
+        "fileSize": 34393,
+        "repositoryUrl": "https://github.com/csksy/csky-plug",
+        "language": "hi",
+        "tvTypes": [
+            "Movie",
+            "TvSeries"
+        ],
+        "iconUrl": "https://cinemalux.click/wp-content/uploads/2025/07/cropped-cinemalux.png",
+        "apiVersion": 1,
+        "fileHash": "sha256-00a9487c7e547a10cac6da0b66cb20958995866b3e6d19fd15b2788bc6bbb767"
+    },
+    {
+        "url": "https://raw.githubusercontent.com/csksy/csky-plug/builds/CineStream.cs3",
+        "status": 1,
+        "version": 4,
+        "name": "CineStream",
+        "internalName": "CineStream",
+        "authors": [
+            "csksy"
+        ],
+        "description": "CineStream \u2014 Movies & TV Series with multi-audio and subtitles",
+        "fileSize": 64863,
+        "repositoryUrl": "https://github.com/csksy/csky-plug",
+        "language": "en",
+        "tvTypes": [
+            "Movie",
+            "TvSeries"
+        ],
+        "iconUrl": "https://thecinestream.pages.dev/images/favicon.jpeg",
+        "apiVersion": 1,
+        "fileHash": "sha256-13d35ab50eae5713f64288cb495e747048673999ba75686485b5e2136c61f4c5"
+    },
+    {
+        "url": "https://raw.githubusercontent.com/csksy/csky-plug/builds/Cno.cs3",
+        "status": 1,
+        "version": 3,
+        "name": "Cno",
+        "internalName": "Cno",
+        "authors": [
+            "KSHITIJ8473"
+        ],
+        "description": "Cno - Movies and TV shows with HLS streams, subtitles and downloads",
+        "fileSize": 60161,
+        "repositoryUrl": "https://github.com/csksy/csky-plug",
+        "language": "en",
+        "tvTypes": [
+            "Movie",
+            "TvSeries",
+            "Anime",
+            "AnimeMovie"
+        ],
+        "iconUrl": "https://cno.to/favicon.svg",
+        "apiVersion": 1,
+        "fileHash": "sha256-df96b1128baeb9654201a6502370076913aa11b5d70dc60745bff49fe8845329"
+    },
+    {
+        "url": "https://raw.githubusercontent.com/csksy/csky-plug/builds/HDGharTV.cs3",
+        "status": 1,
+        "version": 4,
+        "name": "HDGharTV",
+        "internalName": "HDGharTV",
+        "authors": [
+            "KSHITIJ8473"
+        ],
+        "description": "Movies & Series with Multi-Audio (Hindi, English, Tamil, Telugu, etc.)",
+        "fileSize": 34130,
+        "repositoryUrl": "https://github.com/csksy/csky-plug",
+        "language": "hi",
+        "tvTypes": [
+            "Movie",
+            "TvSeries"
+        ],
+        "iconUrl": "https://hdghartv.cc/favicon.png",
+        "apiVersion": 1,
+        "fileHash": "sha256-7fd6d49ac393e08ec23430095003d4e0db7de62986e82f99cbcf936a38e2f2b6"
+    },
+    {
+        "url": "https://raw.githubusercontent.com/csksy/csky-plug/builds/Kdesa.cs3",
+        "status": 1,
+        "version": 1,
+        "name": "Kdesa",
+        "internalName": "Kdesa",
+        "authors": [
+            "csky"
+        ],
+        "description": "KDesa - Movies, TV Shows & Anime from kdesa.stream. Multi-source: TQQ (AniKoto), Anidap, FSOnline, CornClick, Cuevana3, 7Movies, 1Embed, Nova, VixSrc (Italian). Multi-audio + subtitles.",
+        "fileSize": 145050,
+        "repositoryUrl": "https://github.com/csksy/csky-plug",
+        "language": "en",
+        "tvTypes": [
+            "Movie",
+            "TvSeries",
+            "Anime"
+        ],
+        "iconUrl": "https://kdesa.stream/android-chrome-192x192.png?v=6",
+        "apiVersion": 1,
+        "fileHash": "sha256-3522effe24eee22e10b62eba40a10919427fb8863728dceb7558e2dc0e67abb7"
+    },
+    {
+        "url": "https://raw.githubusercontent.com/csksy/csky-plug/builds/KotoTV.cs3",
+        "status": 1,
+        "version": 1,
+        "name": "KotoTV",
+        "internalName": "KotoTV",
+        "authors": [
+            "KSHITIJ8473"
+        ],
+        "description": "Koto TV - Watch anime sub & dub in HD",
+        "fileSize": 30933,
+        "repositoryUrl": "https://github.com/csksy/csky-plug",
+        "language": "en",
+        "tvTypes": [
+            "Anime",
+            "AnimeMovie",
+            "OVA"
+        ],
+        "iconUrl": "https://kototv.to/uploads/branding/favicon_1789506839.png",
+        "apiVersion": 1,
+        "fileHash": "sha256-f05f6f300c1d8f9a050f66d39868df76aa6de3de5d6631de060b607286527392"
+    },
+    {
+        "url": "https://raw.githubusercontent.com/csksy/csky-plug/builds/Kyren.cs3",
+        "status": 1,
+        "version": 5,
+        "name": "Kyren",
+        "internalName": "Kyren",
+        "authors": [
+            "raghav"
+        ],
+        "description": "Kyren - Anime streaming",
+        "fileSize": 38319,
+        "repositoryUrl": "https://github.com/csksy/csky-plug",
+        "language": "en",
+        "tvTypes": [
+            "Anime",
+            "AnimeMovie",
+            "OVA"
+        ],
+        "iconUrl": "https://kyren.moe/icon.png",
+        "apiVersion": 1,
+        "fileHash": "sha256-94c664bdbcbdb55506f5930f04ac1842f48a4be964b31ef6d8712a35605bd489"
+    },
+    {
+        "url": "https://raw.githubusercontent.com/csksy/csky-plug/builds/LIVETVProvider.cs3",
+        "status": 1,
+        "version": 21,
+        "name": "LIVETVProvider",
+        "internalName": "LIVETVProvider",
+        "authors": [
+            "raghav"
+        ],
+        "description": "Watch LIVE TV channels & sports via LIVE TV",
+        "fileSize": 86665,
+        "repositoryUrl": "https://github.com/csksy/csky-plug",
+        "language": "en",
+        "tvTypes": [
+            "Live"
+        ],
+        "iconUrl": "https://png.pngtree.com/png-vector/20191026/ourmid/pngtree-live-icon-design-template-vector-isolated-illustration-png-image_1874482.jpg",
+        "apiVersion": 1,
+        "fileHash": "sha256-b71e2228e1974bf47a02e65a1ba64d7b5b8058c544a92cbfe53c33958fe37d88"
+    },
+    {
+        "url": "https://raw.githubusercontent.com/csksy/csky-plug/builds/Miruro.cs3",
+        "status": 1,
+        "version": 11,
+        "name": "Miruro",
+        "internalName": "Miruro",
+        "authors": [
+            "csksy"
+        ],
+        "description": "ANIME(SUB,DUB)-MULTI SOURCE",
+        "fileSize": 84753,
+        "repositoryUrl": "https://github.com/csksy/csky-plug",
+        "language": "en",
+        "tvTypes": [
+            "Anime",
+            "AnimeMovie",
+            "OVA"
+        ],
+        "iconUrl": "https://repository-images.githubusercontent.com/567000493/281ea6b4-7159-4ac7-b5f1-34abf335c033",
+        "apiVersion": 1,
+        "fileHash": "sha256-861bd7b00176790b40773d42100a389952f38ab7696a8652698e09602658481b"
+    },
+    {
+        "url": "https://raw.githubusercontent.com/csksy/csky-plug/builds/MkvBase.cs3",
+        "status": 1,
+        "version": 17,
+        "name": "MkvBase",
+        "internalName": "MkvBase",
+        "authors": [
+            "csksy"
+        ],
+        "description": "MKVBase - Movie & Series Link Search",
+        "fileSize": 81161,
+        "repositoryUrl": "https://github.com/csksy/csky-plug",
+        "language": "en",
+        "tvTypes": [
+            "Movie",
+            "TvSeries"
+        ],
+        "iconUrl": "https://zenkai.to/assets/images/logo/favicon.png",
+        "apiVersion": 1,
+        "fileHash": "sha256-0abbfdc312f1afb303ca42497b3b40cf7324c04cc277f254a3feb1200b490146"
+    },
+    {
+        "url": "https://raw.githubusercontent.com/csksy/csky-plug/builds/Multimovies.cs3",
+        "status": 1,
+        "version": 6,
+        "name": "Multimovies",
+        "internalName": "Multimovies",
+        "authors": [
+            "csksy"
+        ],
+        "description": "Multimovies - Movies, TV Shows & Anime with Cineverse (StreamHG/EarnVids/SeekStreaming/RPMShare/UpnShare/StreamP2P...) + GDMIRROR sources, multi-audio & subtitles",
+        "fileSize": 47453,
+        "repositoryUrl": "https://github.com/csksy/csky-plug",
+        "language": "en",
+        "tvTypes": [
+            "Movie",
+            "TvSeries",
+            "Anime"
+        ],
+        "iconUrl": "https://multimovies.motorcycles/wp-content/uploads/2024/01/cropped-CompressJPEG.online_512x512_image.png",
+        "apiVersion": 1,
+        "fileHash": "sha256-07c1e51f48b050869395054570d9faf9162af1b398340c912dbdc91c9e6fcd86"
+    },
+    {
+        "url": "https://raw.githubusercontent.com/csksy/csky-plug/builds/NewKMMovies.cs3",
+        "status": 1,
+        "version": 5,
+        "name": "NewKMMovies",
+        "internalName": "NewKMMovies",
+        "authors": [
+            "csksy"
+        ],
+        "description": "KMMovies - Download Movies & TV Series in Multi Audio",
+        "fileSize": 69893,
+        "repositoryUrl": "https://github.com/csksy/csky-plug",
+        "language": "hi",
+        "tvTypes": [
+            "Movie",
+            "TvSeries"
+        ],
+        "iconUrl": "https://www.google.com/s2/favicons?domain=kmmovies.online&sz=%size%",
+        "apiVersion": 1,
+        "fileHash": "sha256-391c95bf8f00cee857694035df219a9a26ab943c443a9ff42f6a4c0543374594"
+    },
+    {
+        "url": "https://raw.githubusercontent.com/csksy/csky-plug/builds/OnlyTesting.cs3",
+        "status": 1,
+        "version": 1,
+        "name": "OnlyTesting",
+        "internalName": "OnlyTesting",
+        "authors": [
+            "raghav"
+        ],
+        "description": "OnlyTesting - Aggregated Anime Plugin (SUB/DUB)",
+        "fileSize": 643833,
+        "repositoryUrl": "https://github.com/csksy/csky-plug",
+        "language": "en",
+        "tvTypes": [
+            "Anime",
+            "AnimeMovie",
+            "OVA"
+        ],
+        "iconUrl": "https://www.pngall.com/wp-content/uploads/13/Anime-Logo-PNG-Images.png",
+        "apiVersion": 1,
+        "fileHash": "sha256-ade05da1fe7b36a4871c32db16ec892f84314482062ca9af04019b385a96e7bb"
+    },
+    {
+        "url": "https://raw.githubusercontent.com/csksy/csky-plug/builds/RaghavAnime.cs3",
+        "status": 1,
+        "version": 48,
+        "name": "RaghavAnime",
+        "internalName": "RaghavAnime",
+        "authors": [
+            "raghav"
+        ],
+        "description": "ONE STOP SOLUTION FOR ANIME(SUB,DUB) - Raghav Aggregated Anime Pluginn )",
+        "fileSize": 551612,
+        "repositoryUrl": "https://github.com/csksy/csky-plug",
+        "language": "en",
+        "tvTypes": [
+            "Anime",
+            "AnimeMovie",
+            "OVA"
+        ],
+        "iconUrl": "https://www.pngall.com/wp-content/uploads/13/Anime-Logo-PNG-Images.png",
+        "apiVersion": 1,
+        "fileHash": "sha256-a265f05df67f3cc73e48fd8b95422d492643020fd44d7e5276ec2be600b0d20e"
+    },
+    {
+        "url": "https://raw.githubusercontent.com/csksy/csky-plug/builds/RaghavAnimeKitsu.cs3",
+        "status": 1,
+        "version": 1,
+        "name": "RaghavAnimeKitsu",
+        "internalName": "RaghavAnimeKitsu",
+        "authors": [
+            "raghav"
+        ],
+        "description": "ONE STOP SOLUTION FOR ANIME(SUB,DUB) - Kitsu Catalog - Raghav Aggregated Anime Plugin",
+        "fileSize": 562026,
+        "repositoryUrl": "https://github.com/csksy/csky-plug",
+        "language": "en",
+        "tvTypes": [
+            "Anime",
+            "AnimeMovie",
+            "OVA"
+        ],
+        "iconUrl": "https://www.pngall.com/wp-content/uploads/13/Anime-Logo-PNG-Images.png",
+        "apiVersion": 1,
+        "fileHash": "sha256-bdbdf61b132b05889de9b2d34df1de22609085df05a3eac6eece87b4ebdef5e6"
+    },
+    {
+        "url": "https://raw.githubusercontent.com/csksy/csky-plug/builds/ReAnime.cs3",
+        "status": 1,
+        "version": 3,
+        "name": "ReAnime",
+        "internalName": "ReAnime",
+        "authors": [
+            "csksy"
+        ],
+        "description": "Re:ANIME - Anime with Sub & Dub (direct CDN playback)",
+        "fileSize": 59889,
+        "repositoryUrl": "https://github.com/csksy/csky-plug",
+        "language": "en",
+        "tvTypes": [
+            "Anime",
+            "AnimeMovie",
+            "OVA"
+        ],
+        "iconUrl": "https://reanime.to/favicon-32x32.png",
+        "apiVersion": 1,
+        "fileHash": "sha256-a17b25c271f6944b0de35de7c6f4052567d9632bb234468a8df9036e74e447ad"
+    },
+    {
+        "url": "https://raw.githubusercontent.com/csksy/csky-plug/builds/StreamedPk.cs3",
+        "status": 1,
+        "version": 10,
+        "name": "StreamedPk",
+        "internalName": "StreamedPk",
+        "authors": [
+            "RAGHAV"
+        ],
+        "description": "ALL LIVE SPORTS WITH MULTIPLE SERVER",
+        "fileSize": 45266,
+        "repositoryUrl": "https://github.com/csksy/csky-plug",
+        "language": "en",
+        "tvTypes": [
+            "Live"
+        ],
+        "iconUrl": "https://streamed.pk/favicon.png",
+        "apiVersion": 1,
+        "fileHash": "sha256-6b38c3ccffe83724fc283c43a54fb1bea7e95e3854583c5d462e121a8ba9a0e1"
+    },
+    {
+        "url": "https://raw.githubusercontent.com/csksy/csky-plug/builds/StreamingUnity.cs3",
+        "status": 1,
+        "version": 2,
+        "name": "StreamingUnity",
+        "internalName": "StreamingUnity",
+        "authors": [
+            "csksy"
+        ],
+        "description": "Movies & TV Shows from StreamingUnity",
+        "fileSize": 29877,
+        "repositoryUrl": "https://github.com/csksy/csky-plug",
+        "language": "en",
+        "tvTypes": [
+            "Movie",
+            "TvSeries"
+        ],
+        "iconUrl": "https://www.google.com/s2/favicons?domain=streamingunity.vip&sz=%size%",
+        "apiVersion": 1,
+        "fileHash": "sha256-85aae52eb5bb766387bb969f4eb5697d00ca4401e4fa3e4943e85fbc0bf5784b"
+    },
+    {
+        "url": "https://raw.githubusercontent.com/csksy/csky-plug/builds/SubDL.cs3",
+        "status": 1,
+        "version": 1,
+        "name": "SubDL",
+        "internalName": "SubDL",
+        "authors": [
+            "raghav"
+        ],
+        "description": "SubDL - Aggregated Anime Plugin (SUB/DUB)",
+        "fileSize": 532959,
+        "repositoryUrl": "https://github.com/csksy/csky-plug",
+        "language": "en",
+        "tvTypes": [
+            "Anime",
+            "AnimeMovie",
+            "OVA"
+        ],
+        "iconUrl": "https://www.pngall.com/wp-content/uploads/13/Anime-Logo-PNG-Images.png",
+        "apiVersion": 1,
+        "fileHash": "sha256-3e9cea3a0c3e95d35430031abe125db1403b3cf8f3e19d8963d2ff2a37e9c3e4"
+    },
+    {
+        "url": "https://raw.githubusercontent.com/csksy/csky-plug/builds/SweetFox.cs3",
+        "status": 1,
+        "version": 1,
+        "name": "SweetFox",
+        "internalName": "SweetFox",
+        "authors": [
+            "KSHITIJ8473"
+        ],
+        "description": "SweetFox - Movies, TV shows and anime with multi-audio and subtitles",
+        "fileSize": 21003,
+        "repositoryUrl": "https://github.com/csksy/csky-plug",
+        "language": "en",
+        "tvTypes": [
+            "Movie",
+            "TvSeries",
+            "Anime",
+            "AnimeMovie"
+        ],
+        "iconUrl": "https://sweetfox.st/assets/apple-touch-icon.png",
+        "apiVersion": 1,
+        "fileHash": "sha256-064c12caab718903d9e9e5ee30f4ea19bfc9717c335e05587e6fc37926215f6e"
+    },
+    {
+        "url": "https://raw.githubusercontent.com/csksy/csky-plug/builds/TheMoviesFlix.cs3",
+        "status": 1,
+        "version": 18,
+        "name": "TheMoviesFlix",
+        "internalName": "TheMoviesFlix",
+        "authors": [
+            "csksy"
+        ],
+        "description": "( don't use cs beta ) Download and stream movies & TV series HINDI,ENGLISH - TheMoviesFlix Provider",
+        "fileSize": 66123,
+        "repositoryUrl": "https://github.com/csksy/csky-plug",
+        "language": "en",
+        "tvTypes": [
+            "Movie",
+            "TvSeries"
+        ],
+        "iconUrl": "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcSj_C9WX4AwepepLyw_cF-EIJeRpqgI4wDiquYSoP9xDFFAKFtTVM-P_zo&s=10",
+        "apiVersion": 1,
+        "fileHash": "sha256-6d7e85ed190484eef9ddabda3e667a857f624e2d744771273c3c40dd6e5e10a7"
+    },
+    {
+        "url": "https://raw.githubusercontent.com/csksy/csky-plug/builds/TimStreams.cs3",
+        "status": 1,
+        "version": 7,
+        "name": "TimStreams",
+        "internalName": "TimStreams",
+        "authors": [
+            "raghav"
+        ],
+        "description": "Live Sports Events and some Live TV Channels from TimStreams",
+        "fileSize": 41070,
+        "repositoryUrl": "https://github.com/csksy/csky-plug",
+        "language": "en",
+        "tvTypes": [
+            "Live"
+        ],
+        "iconUrl": "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcSEcz-sR5DKHHDqsTKkQ08izA6E8HqZQnbWiTqJL3XjO-eLoixqbHx47INk&s=10",
+        "apiVersion": 1,
+        "fileHash": "sha256-16296964d76497757ae21059160782e9ffdc97df81bea9b8ce8382c4adf30150"
+    },
+    {
+        "url": "https://raw.githubusercontent.com/csksy/csky-plug/builds/Videasy.cs3",
+        "status": 1,
+        "version": 7,
+        "name": "Videasy",
+        "internalName": "Videasy",
+        "authors": [
+            "csksy"
+        ],
+        "description": "Movies, TV Shows & Anime - Multi Quality & Audio",
+        "fileSize": 50671,
+        "repositoryUrl": "https://github.com/csksy/csky-plug",
+        "language": "en",
+        "tvTypes": [
+            "Movie",
+            "TvSeries",
+            "Anime"
+        ],
+        "iconUrl": "https://www.google.com/s2/favicons?domain=videasy.to&sz=%size%",
+        "apiVersion": 1,
+        "fileHash": "sha256-6fb707944f528e5f9e1602d9a5539cd94eeaf43cbea4dddc739bbc11334cf113"
+    },
+    {
+        "url": "https://raw.githubusercontent.com/csksy/csky-plug/builds/YupFlix.cs3",
+        "status": 1,
+        "version": 1,
+        "name": "YupFlix",
+        "internalName": "YupFlix",
+        "authors": [
+            "csksy"
+        ],
+        "description": "YupFlix - Movies & Series in HD",
+        "fileSize": 31053,
+        "repositoryUrl": "https://github.com/csksy/csky-plug",
+        "language": "hi",
+        "tvTypes": [
+            "Movie",
+            "TvSeries"
+        ],
+        "iconUrl": "https://watch.yupflix.org/favicon.svg",
+        "apiVersion": 1,
+        "fileHash": "sha256-a762cd2d6d6a86470ac4559949cc52f6459cc8b2629eaafbab1e681925a85f75"
+    },
+    {
+        "url": "https://raw.githubusercontent.com/csksy/csky-plug/builds/Zenkai.cs3",
+        "status": 1,
+        "version": 2,
+        "name": "Zenkai",
+        "internalName": "Zenkai",
+        "authors": [
+            "csksy"
+        ],
+        "description": "Zenkai - Anime Sub & Dub in HD",
+        "fileSize": 27899,
+        "repositoryUrl": "https://github.com/csksy/csky-plug",
+        "language": "en",
+        "tvTypes": [
+            "Anime",
+            "AnimeMovie",
+            "OVA"
+        ],
+        "iconUrl": "https://zenkai.to/assets/images/logo/favicon.png",
+        "apiVersion": 1,
+        "fileHash": "sha256-e2276ead07ea68d13b01b227e728e206ee9466c36e7fb3bfe96f39f61ac8d057"
+    }
+]
