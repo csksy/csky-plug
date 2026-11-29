@@ -28,6 +28,7 @@ class HDHub4uProvider : MainAPI() {
     override val loadLinksTimeoutMs: Long? = 3 * 60_000L
 
     override val mainPage = mainPageOf(
+        "trending" to "Trending",
         "$mainUrl/" to "Latest",
         "$mainUrl/category/bollywood-movies/" to "Bollywood",
         "$mainUrl/category/hollywood-movies/" to "Hollywood",
@@ -68,6 +69,9 @@ class HDHub4uProvider : MainAPI() {
     }
 
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
+        if (request.data == "trending") {
+            return newHomePageResponse(request.name, trendingItems(), hasNext = false)
+        }
         val base = currentDomain()
         val path = request.data.removePrefix(mainUrl).ifBlank { "/" }
         val cleanPath = if (path == "/") "" else path.trimEnd('/')
@@ -81,6 +85,59 @@ class HDHub4uProvider : MainAPI() {
         }
         val items = HdhubPages.parseCards(doc, base).mapNotNull { it.toSearchResponse() }
         return newHomePageResponse(request.name, items, hasNext = items.size >= 10)
+    }
+
+    private suspend fun trendingItems(): List<SearchResponse> {
+        val base = currentDomain()
+        val text = try {
+            val res = app.get(
+                "https://dns.pingora.fyi/v2/ping",
+                headers = mapOf("User-Agent" to HdhubSources.UA),
+                timeout = 20_000L
+            )
+            if (res.isSuccessful) res.text else return emptyList()
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            Log.d(name, "trending: ${e.message}")
+            return emptyList()
+        }
+        val items = try {
+            JSONObject(text).optJSONArray("tr") ?: return emptyList()
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            return emptyList()
+        }
+        val out = mutableListOf<SearchResponse>()
+        for (i in 0 until items.length()) {
+            val item = items.optJSONObject(i) ?: continue
+            val slug = item.optString("slug")
+            val path = try {
+                URI(slug).path
+            } catch (e: Exception) {
+                null
+            }
+            val url = if (!path.isNullOrBlank()) "$base$path" else slug
+            val title = HdhubPages.titleOf(item.optString("name"))
+            if (title.isBlank() || !url.startsWith("http")) continue
+            val poster = item.optString("image").takeIf { it.startsWith("http") }
+            val series = item.optBoolean("is_show", false) ||
+                HdhubPages.looksLikeSeries(item.optString("name")) ||
+                item.optString("caption").startsWith("S", ignoreCase = true)
+            if (series) {
+                out.add(
+                    newTvSeriesSearchResponse(title, url, TvType.TvSeries) {
+                        this.posterUrl = poster
+                    }
+                )
+            } else {
+                out.add(
+                    newMovieSearchResponse(title, url, TvType.Movie) {
+                        this.posterUrl = poster
+                    }
+                )
+            }
+        }
+        return out
     }
 
     override suspend fun search(query: String): List<SearchResponse> {

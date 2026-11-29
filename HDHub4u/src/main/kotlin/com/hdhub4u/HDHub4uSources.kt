@@ -85,6 +85,27 @@ object HdhubSources {
                 if (e is CancellationException) throw e
             }
         }
+        for (ping in listOf("https://dns.pingora.fyi/v2/ping", "https://cdn.hub4u.cloud/v2/ping")) {
+            try {
+                val res = app.get(
+                    ping,
+                    headers = mapOf("User-Agent" to UA),
+                    timeout = 8_000L
+                )
+                if (!res.isSuccessful) continue
+                val encoded = JSONObject(res.text).optJSONObject("info")?.optString("c") ?: continue
+                val decoded = String(Base64.decode(encoded, Base64.DEFAULT), Charsets.UTF_8)
+                val url = decoded.substringBefore("?").trim()
+                if (url.startsWith("http")) {
+                    val clean = url.trimEnd('/')
+                    cachedDomain = clean
+                    cachedAt = now
+                    return clean
+                }
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+            }
+        }
         cachedDomain = FALLBACK_DOMAIN
         cachedAt = now
         return FALLBACK_DOMAIN
