@@ -84,7 +84,10 @@ class HDHub4uProvider : MainAPI() {
     }
 
     override suspend fun search(query: String): List<SearchResponse> {
-        val base = currentDomain()
+        return typesenseSearch(query, currentDomain())
+    }
+
+    private suspend fun typesenseSearch(query: String, base: String): List<SearchResponse> {
         val encoded = URLEncoder.encode(query, "UTF-8")
         val url = "https://search.pingora.fyi/collections/post/documents/search?q=$encoded" +
             "&query_by=post_title,category&query_by_weights=4,2&sort_by=sort_by_date:desc" +
