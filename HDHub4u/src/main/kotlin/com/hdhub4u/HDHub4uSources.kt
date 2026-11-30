@@ -528,6 +528,7 @@ object HdhubSources {
             for (match in Regex(""""(https?://[^"\\]+r2\.cloudflarestorage\.com/[^"\\]+)"""")
                 .findAll(generateHtml)) {
                 val link = match.groupValues[1].replace("\\u0026", "&").replace("\\/", "/")
+                    .replace("&amp;", "&")
                 if (out.none { it.second == link }) out.add("T3" to link)
             }
         }
