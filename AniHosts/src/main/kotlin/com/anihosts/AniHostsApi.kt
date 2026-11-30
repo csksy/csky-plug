@@ -3,29 +3,14 @@ package com.anihosts
 import com.lagradost.cloudstream3.app
 import org.json.JSONArray
 import org.json.JSONObject
+import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
 
-/**
- * Catalog + metadata layer for anihosts.xyz.
- *
- * Everything here was reversed from the site's own traffic (user HAR, 2026-11-30)
- * and re-verified live:
- *
- *  search / lists   anicore.dpdns.org/v1 (the metadata service the site's search box
- *                   calls; CORS-locked to anihosts but open with an Origin header)
- *  season episodes  anihosts.xyz/api/season?slug={slug}&season={id}
- *  latest releases  the home page HTML itself (a.yt-card__thumb-box cards)
- *  edge origins     anihosts.xyz/srv-pick.json
- *
- * anihosts addressing: every title lives at /anime/{anicore-slug}-{malId}, and every
- * season entry streams under the MAL id of that season (episode "ids" field,
- * "{season_mal}:{ep}:{flag}" - flag 1 means the episode actually has uploads).
- */
 object AniHostsApi {
-
     const val SITE = "https://anihosts.xyz"
     const val CATALOG = "https://anicore.dpdns.org/v1"
-
+    const val CDN_PRIMARY = "https://cdn.anihosts.xyz"
+    const val CDN_FALLBACK = "https://cdn.animetvplus.site"
     const val UA =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
@@ -33,6 +18,7 @@ object AniHostsApi {
         "User-Agent" to UA,
         "Accept" to "application/json, text/javascript, */*; q=0.01",
         "Accept-Language" to "en-US,en;q=0.9",
+        "Referer" to "$SITE/",
     )
 
     private val catalogHeaders = mapOf(
@@ -44,29 +30,42 @@ object AniHostsApi {
 
     // ------------------------------------------------------------------ catalog lists
 
-    /** anicore search - the exact call the site's search box makes. */
     suspend fun searchCatalog(query: String, perPage: Int = 30): List<JSONObject> {
-        val url = "$CATALOG/anime?search=${java.net.URLEncoder.encode(query, "UTF-8")}&perPage=$perPage"
-        val text = runCatching { app.get(url, headers = catalogHeaders, timeout = 15L).text }
-            .getOrNull() ?: return emptyList()
-        return itemsOf(runCatching { JSONObject(text) }.getOrNull())
+        val encoded = URLEncoder.encode(query, "UTF-8")
+        val text = runCatching {
+            app.get("$CATALOG/anime?search=$encoded&perPage=$perPage", headers = catalogHeaders, timeout = 15L).text
+        }.getOrNull()
+        val primary = itemsOf(text?.let { runCatching { JSONObject(it) }.getOrNull() })
+        if (primary.isNotEmpty()) return primary
+
+        // Fallback to anihosts' own /api/feed search if anicore is unreachable
+        val feedText = runCatching {
+            app.get("$SITE/api/feed?type=category&page=1&perPage=$perPage&search=$encoded", headers = siteHeaders, timeout = 15L).text
+        }.getOrNull() ?: return emptyList()
+        return itemsOf(runCatching { JSONObject(feedText) }.getOrNull())
     }
 
-    /** /v1/trending - fixed 24 item row (no paging). */
     suspend fun trending(): List<JSONObject> {
         val text = runCatching { app.get("$CATALOG/trending", headers = catalogHeaders, timeout = 15L).text }
             .getOrNull() ?: return emptyList()
         return itemsOf(runCatching { JSONObject(text) }.getOrNull())
     }
 
-    /** /v1/popular - fixed 24 item row (no paging). */
     suspend fun popular(): List<JSONObject> {
         val text = runCatching { app.get("$CATALOG/popular", headers = catalogHeaders, timeout = 15L).text }
             .getOrNull() ?: return emptyList()
         return itemsOf(runCatching { JSONObject(text) }.getOrNull())
     }
 
-    /** /v1/anime?sort=... - the paginated catalog (score / newest verified live). */
+    suspend fun movies(page: Int, perPage: Int = 24): Pair<List<JSONObject>, Boolean> {
+        val url = "$CATALOG/anime?format=MOVIE&perPage=$perPage&page=$page"
+        val text = runCatching { app.get(url, headers = catalogHeaders, timeout = 15L).text }
+            .getOrNull() ?: return emptyList<JSONObject>() to false
+        val root = runCatching { JSONObject(text) }.getOrNull() ?: return emptyList<JSONObject>() to false
+        val hasNext = root.optJSONObject("pageInfo")?.optBoolean("hasNextPage") ?: false
+        return itemsOf(root) to hasNext
+    }
+
     suspend fun sorted(sort: String, page: Int, perPage: Int = 24): Pair<List<JSONObject>, Boolean> {
         val url = "$CATALOG/anime?sort=$sort&perPage=$perPage&page=$page"
         val text = runCatching { app.get(url, headers = catalogHeaders, timeout = 15L).text }
@@ -86,11 +85,6 @@ object AniHostsApi {
         return out
     }
 
-    /**
-     * "Latest releases" off the home page - the only row anihosts renders itself.
-     * Cards are a.yt-card__thumb-box anchors with the poster as the first img and
-     * the title as its alt text.
-     */
     suspend fun latestReleases(): List<Pair<String, JSONObject>> {
         val html = runCatching {
             app.get(
@@ -102,7 +96,6 @@ object AniHostsApi {
                 timeout = 20L
             ).text
         }.getOrNull() ?: return emptyList()
-
         val doc = org.jsoup.Jsoup.parse(html)
         val seen = HashSet<String>()
         val out = mutableListOf<Pair<String, JSONObject>>()
@@ -129,17 +122,11 @@ object AniHostsApi {
         val episodes: JSONArray? get() = root?.optJSONArray("episodes")
     }
 
-    /** Last transport error so load() can surface the real reason, not a blanket 404. */
     @Volatile
     var lastSeasonError: String? = null
 
-    /**
-     * /api/season answers the full title card + the episode list of one season id.
-     * The seasons[] episode counts in the card are unreliable (they say 0 for
-     * seasons that serve episodes) so every id must be probed.
-     */
     suspend fun season(slug: String, seasonId: Int): SeasonResult {
-        val url = "$SITE/api/season?slug=${java.net.URLEncoder.encode(slug, "UTF-8")}&season=$seasonId"
+        val url = "$SITE/api/season?slug=${URLEncoder.encode(slug, "UTF-8")}&season=$seasonId"
         return try {
             val res = app.get(url, headers = siteHeaders, timeout = 20L)
             lastSeasonError = null
@@ -151,32 +138,52 @@ object AniHostsApi {
         }
     }
 
-    // ------------------------------------------------------------------ edge origins
+    // ------------------------------------------------------------------ edge & cdn discovery
 
     private val originsCache = ConcurrentHashMap<String, Pair<Long, List<String>>>()
 
-    /**
-     * srv-pick.json lists every edge origin with health; the plugin keeps the
-     * default edge.anihosts.xyz first and appends the healthy mirrors as failover.
-     */
     suspend fun edgeOrigins(): List<String> {
         originsCache["origins"]?.let { (at, list) ->
             if (System.currentTimeMillis() - at < 10 * 60 * 1000L && list.isNotEmpty()) return list
         }
-        val base = listOf("https://edge.anihosts.xyz")
+        val fallback = listOf("https://edge.animetvplus.com", "https://edge.anihosts.xyz")
         val list = runCatching {
             val root = JSONObject(app.get("$SITE/srv-pick.json", headers = siteHeaders, timeout = 15L).text)
             val servers = root.optJSONArray("servers") ?: JSONArray()
-            val extra = mutableListOf<String>()
+            val ranked = mutableListOf<Pair<Int, String>>()
             for (i in 0 until servers.length()) {
                 val srv = servers.optJSONObject(i) ?: continue
-                val origin = srv.optString("origin").takeIf { it.startsWith("https://") } ?: continue
-                if (srv.optBoolean("ok", false) && !base.contains(origin)) extra.add(origin)
+                val origin = srv.optString("origin").trimEnd('/').takeIf { it.startsWith("https://") } ?: continue
+                if (srv.optBoolean("ok", false)) {
+                    ranked.add(srv.optInt("rank", i + 1) to origin)
+                }
             }
-            (base + extra).also {
+            val ordered = ranked.sortedBy { it.first }.map { it.second }.distinct().toMutableList()
+            for (fb in fallback) {
+                if (!ordered.contains(fb)) ordered.add(fb)
+            }
+            ordered.also {
                 originsCache["origins"] = System.currentTimeMillis() to it
             }
-        }.getOrDefault(base)
-        return list.ifEmpty { base }
+        }.getOrDefault(fallback)
+        return list.ifEmpty { fallback }
+    }
+
+    suspend fun cdnTracks(mal: String, episode: String): JSONObject? {
+        val headers = mapOf(
+            "User-Agent" to UA,
+            "Accept" to "application/json",
+            "Referer" to "$SITE/",
+        )
+        for (cdn in listOf(CDN_PRIMARY, CDN_FALLBACK)) {
+            val res = runCatching {
+                app.get("$cdn/$mal/$episode", headers = headers, timeout = 15L)
+            }.getOrNull() ?: continue
+            if (res.code == 200) {
+                val parsed = runCatching { JSONObject(res.text) }.getOrNull()
+                if (parsed != null && parsed.optJSONArray("tracks") != null) return parsed
+            }
+        }
+        return null
     }
 }

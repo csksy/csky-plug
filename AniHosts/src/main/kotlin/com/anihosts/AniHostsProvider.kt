@@ -2,8 +2,11 @@ package com.anihosts
 
 import com.lagradost.cloudstream3.DubStatus
 import com.lagradost.cloudstream3.Episode
+import com.lagradost.cloudstream3.ErrorLoadingException
 import com.lagradost.cloudstream3.HomePageResponse
 import com.lagradost.cloudstream3.LoadResponse
+import com.lagradost.cloudstream3.LoadResponse.Companion.addAniListId
+import com.lagradost.cloudstream3.LoadResponse.Companion.addMalId
 import com.lagradost.cloudstream3.MainAPI
 import com.lagradost.cloudstream3.MainPageData
 import com.lagradost.cloudstream3.MainPageRequest
@@ -18,22 +21,19 @@ import com.lagradost.cloudstream3.newAnimeSearchResponse
 import com.lagradost.cloudstream3.newEpisode
 import com.lagradost.cloudstream3.newHomePageResponse
 import com.lagradost.cloudstream3.utils.ExtractorLink
-import com.lagradost.cloudstream3.ErrorLoadingException
-import com.lagradost.cloudstream3.LoadResponse.Companion.addAniListId
-import com.lagradost.cloudstream3.LoadResponse.Companion.addMalId
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.Collections
+import java.util.concurrent.ConcurrentHashMap
 
 /**
- * anihosts.xyz - every anime the site carries, with its real episode names and all
- * three of its servers under each episode: Kage - Multi audio, Edge - Sub & Dub and
- * Megaplay - Subbed. Sub and dub are separated exactly the way the site splits them
- * (the site probes dub per title at play time; the plugin does the same probe while
- * loading, then enforces reality per episode at link time).
+ * anihosts.xyz - every anime, OVA and movie the site carries, with real episode names
+ * and all three servers under each episode: Kaze - Multi audio, Edge - Sub & Dub, and
+ * Megaplay - Sub & Dub. Sub and dub are separated across series, seasons, OVAs, and movies.
  */
 class AniHostsProvider : MainAPI() {
 
@@ -48,6 +48,7 @@ class AniHostsProvider : MainAPI() {
         MainPageData("Latest Releases", "latest"),
         MainPageData("Trending", "trending"),
         MainPageData("Popular", "popular"),
+        MainPageData("Movies", "movies"),
         MainPageData("Top Rated", "score"),
         MainPageData("Newly Added", "newest"),
     )
@@ -60,23 +61,49 @@ class AniHostsProvider : MainAPI() {
         else -> TvType.Anime
     }
 
-    /** anicore item -> search response; needs the MAL id for anihosts addressing. */
+    /**
+     * Converts both anicore catalog items (externalIds.mal + bare slug) and
+     * /api/feed fallback items (id + full slug ending in -mal) to SearchResponse.
+     */
     private fun itemToSearch(item: JSONObject): SearchResponse? {
         val mal = item.optJSONObject("externalIds")?.optString("mal")
-            ?.takeIf { it.isNotBlank() } ?: return null
-        val title = item.optString("titleEnglish").ifBlank { item.optString("title") }
-            .ifBlank { item.optString("titleNative") }.takeIf { it.isNotBlank() } ?: return null
+            ?.takeIf { it.isNotBlank() }
+            ?: item.optString("id").takeIf { it.isNotBlank() }
+            ?: return null
+
+        val title = item.optString("titleEnglish")
+            .ifBlank { item.optString("title") }
+            .ifBlank { item.optString("titleNative") }
+            .ifBlank { item.optString("japaneseTitle") }
+            .takeIf { it.isNotBlank() } ?: return null
+
+        val rawSlug = item.optString("slug").trim()
+        if (rawSlug.isBlank()) return null
+        val fullSlug = if (rawSlug.endsWith("-$mal")) rawSlug else "$rawSlug-$mal"
+
         val images = item.optJSONObject("images")
         val poster = images?.optString("poster").orEmpty()
             .ifBlank { images?.optString("cover").orEmpty() }
             .ifBlank { images?.optString("banner").orEmpty() }
+            .ifBlank { item.optString("poster") }
+            .ifBlank { item.optString("image") }
+            .ifBlank { item.optString("bannerImage") }
             .takeIf { it.startsWith("http") }
-        val scoreRaw = item.optJSONObject("scores")?.optInt("average", 0) ?: 0
-        return newAnimeSearchResponse(title, "/anime/${item.optString("slug")}-$mal", tvTypeOf(item.optString("format"))) {
+
+        val scoreAvg = item.optJSONObject("scores")?.optInt("average", 0) ?: 0
+        val feedScore = item.optDouble("score", 0.0)
+        val format = item.optString("format").ifBlank { item.optString("type") }
+
+        return newAnimeSearchResponse(title, "/anime/$fullSlug", tvTypeOf(format)) {
             posterUrl = poster
-            val y = item.optInt("seasonYear", 0)
+            val y = item.optInt("seasonYear", 0).takeIf { it > 0 }
+                ?: item.optInt("year", 0)
             if (y > 0) year = y
-            if (scoreRaw > 0) score = Score.from10(scoreRaw / 10.0)
+            if (scoreAvg > 0) {
+                score = Score.from10(scoreAvg / 10.0)
+            } else if (feedScore > 0.0) {
+                score = Score.from10(feedScore)
+            }
         }
     }
 
@@ -88,6 +115,7 @@ class AniHostsProvider : MainAPI() {
                 if (page > 1) emptyList()
                 else AniHostsApi.latestReleases().mapNotNull { (slug, card) ->
                     val mal = slug.substringAfterLast('-').takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                    if (mal.toIntOrNull() == null) return@mapNotNull null
                     newAnimeSearchResponse(
                         card.optString("title"),
                         "/anime/$slug",
@@ -97,18 +125,18 @@ class AniHostsProvider : MainAPI() {
                     }
                 }
             }
-            "trending" -> AniHostsApi.trending().mapNotNull(::itemToSearch)
-            "popular" -> AniHostsApi.popular().mapNotNull(::itemToSearch)
+            "trending" -> if (page > 1) emptyList() else AniHostsApi.trending().mapNotNull(::itemToSearch)
+            "popular" -> if (page > 1) emptyList() else AniHostsApi.popular().mapNotNull(::itemToSearch)
+            "movies" -> {
+                val (list, hasNext) = AniHostsApi.movies(page)
+                return newHomePageResponse(request.name, list.mapNotNull(::itemToSearch), hasNext = hasNext)
+            }
             else -> {
                 val (list, hasNext) = AniHostsApi.sorted(request.data, page)
                 return newHomePageResponse(request.name, list.mapNotNull(::itemToSearch), hasNext = hasNext)
             }
         }
-        val hasNext = when (request.data) {
-            "latest", "trending", "popular" -> false
-            else -> items.isNotEmpty()
-        }
-        return newHomePageResponse(request.name, items, hasNext = hasNext)
+        return newHomePageResponse(request.name, items, hasNext = false)
     }
 
     override suspend fun search(query: String): List<SearchResponse> {
@@ -132,7 +160,14 @@ class AniHostsProvider : MainAPI() {
      * server). ids = "{season_mal}:{ep}:{flag}" and the season mal id is what all
      * three stream servers address.
      */
-    private class EpEntry(val mal: String, val ep: String, val title: String?, val number: Double, val thumb: String?, val season: Int)
+    private class EpEntry(
+        val mal: String,
+        val ep: String,
+        val title: String?,
+        val number: Double,
+        val thumb: String?,
+        val season: Int
+    )
 
     private fun parseEpisodes(episodes: JSONArray?, seasonNumber: Int): List<EpEntry> {
         if (episodes == null) return emptyList()
@@ -144,12 +179,14 @@ class AniHostsProvider : MainAPI() {
             val mal = parts[0].takeIf { it.isNotBlank() } ?: continue
             val num = e.optDouble("number", -1.0)
             if (num < 0) continue
-            val ep = e.optString("slug").ifBlank { num.toString() }
+            val ep = e.optString("slug").ifBlank {
+                if (num % 1.0 == 0.0) "${num.toInt()}" else "$num"
+            }
             out.add(
                 EpEntry(
                     mal = mal,
                     ep = ep,
-                    title = e.optString("title").takeIf { it.isNotBlank() },
+                    title = e.optString("title").trim().takeIf { it.isNotBlank() },
                     number = num,
                     thumb = e.optString("thumbnail").takeIf { it.startsWith("http") },
                     season = seasonNumber
@@ -163,7 +200,6 @@ class AniHostsProvider : MainAPI() {
         val slug = slugOf(url)
         if (slug.isBlank()) throw ErrorLoadingException("Title not found: $url")
 
-        // season 1 carries the info card (and usually the "complete pack" episode list)
         val first = AniHostsApi.season(slug, 1)
         if (!first.ok || first.info == null) {
             throw ErrorLoadingException(
@@ -188,12 +224,17 @@ class AniHostsProvider : MainAPI() {
             "FINISHED", "COMPLETED" -> ShowStatus.Completed
             else -> null
         }
-        val type = tvTypeOf(info.optString("type").ifBlank { "TV" })
+        val rawFormat = info.optString("format").ifBlank { info.optString("type") }.ifBlank { "TV" }
+        val baseType = tvTypeOf(rawFormat)
+        val malId = info.optInt("malId", 0)
+        val anilistId = info.optInt("anilistId", 0)
+        val anilistStr = anilistId.takeIf { it > 0 }?.toString()
 
-        // every season id is probed (the card's episode counts are unreliable)
+        // Probe every season listed on the card
         val seasonIds = info.optJSONArray("seasons")?.let { arr ->
             (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.optInt("id", -1) }
                 .filter { it > 1 }
+                .distinct()
         } ?: emptyList()
 
         val allEpisodes = coroutineScope {
@@ -210,35 +251,53 @@ class AniHostsProvider : MainAPI() {
             lists
         }
 
+        // Movies like Suzume (50594) return episodes=[] on /api/season yet resolve live at /malId/1
+        if (allEpisodes.isEmpty() && malId > 0) {
+            allEpisodes.add(
+                EpEntry(
+                    mal = malId.toString(),
+                    ep = "1",
+                    title = title,
+                    number = 1.0,
+                    thumb = poster ?: background,
+                    season = 1
+                )
+            )
+        }
+
         if (allEpisodes.isEmpty()) {
             throw ErrorLoadingException("No episodes available on AniHosts for $title")
         }
 
-        // dub probe on the first streamable episode - both servers in parallel,
-        // exactly the reality the site's own audio switch checks
+        // Probe dub availability across Edge and Megaplay in parallel
         val probe = allEpisodes.first()
         val hasDub = coroutineScope {
             val edge = async(Dispatchers.IO) {
                 runCatching { AniHostsSources.edgeExists(probe.mal, probe.ep, "dub") }.getOrDefault(false)
             }
             val mega = async(Dispatchers.IO) {
-                runCatching { AniHostsSources.megaplayExists(probe.mal, probe.ep, "dub") }.getOrDefault(false)
+                runCatching { AniHostsSources.megaplayExists(probe.mal, probe.ep, "dub", anilistStr) }.getOrDefault(false)
             }
             edge.await() || mega.await()
         }
 
+        // Cloudstream hides Sub/Dub tabs on TvType.AnimeMovie; promote dubbed movies to TvType.Anime
+        val finalType = if (baseType == TvType.AnimeMovie && hasDub) TvType.Anime else baseType
+
         fun buildList(audio: String): List<Episode> = allEpisodes.map { entry ->
-            newEpisode("anihosts|${entry.mal}|${entry.ep}|$audio") {
+            newEpisode("anihosts|${entry.mal}|${entry.ep}|$audio|$anilistId") {
                 this.episode = entry.number.toInt()
-                name = entry.title ?: "Episode " +
-                    (if (entry.number % 1.0 == 0.0) "${entry.number.toInt()}" else "${entry.number}")
+                name = entry.title ?: if (baseType == TvType.AnimeMovie && allEpisodes.size == 1) {
+                    title
+                } else {
+                    "Episode " + if (entry.number % 1.0 == 0.0) "${entry.number.toInt()}" else "${entry.number}"
+                }
                 this.season = entry.season
                 entry.thumb?.let { posterUrl = it }
             }
         }
 
-        // movies keep the sub/dub separation too - addEpisodes works for every type
-        return newAnimeLoadResponse(title, "$mainUrl/anime/$slug", type) {
+        return newAnimeLoadResponse(title, "$mainUrl/anime/$slug", finalType) {
             this.posterUrl = poster
             this.backgroundPosterUrl = background
             this.plot = plot
@@ -246,8 +305,8 @@ class AniHostsProvider : MainAPI() {
             this.showStatus = showStatus
             if (scoreRaw > 0) score = Score.from10(scoreRaw)
             tags?.let { this.tags = it }
-            info.optInt("malId", 0).takeIf { it > 0 }?.let { addMalId(it) }
-            info.optInt("anilistId", 0).takeIf { it > 0 }?.let { addAniListId(it) }
+            malId.takeIf { it > 0 }?.let { addMalId(it) }
+            anilistId.takeIf { it > 0 }?.let { addAniListId(it) }
             addEpisodes(DubStatus.Subbed, buildList("sub"))
             if (hasDub) addEpisodes(DubStatus.Dubbed, buildList("dub"))
         }
@@ -261,7 +320,7 @@ class AniHostsProvider : MainAPI() {
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
-        // newEpisode runs fixUrl, so the marker may arrive prefixed with the site url
+        // newEpisode runs fixUrl, so the marker may arrive prefixed with mainUrl
         var clean = data.trim()
         if (clean.startsWith(mainUrl)) clean = clean.removePrefix(mainUrl)
         clean = clean.trimStart('/')
@@ -272,19 +331,27 @@ class AniHostsProvider : MainAPI() {
         val mal = parts[1]
         val episode = parts[2]
         val audio = if (parts[3] == "dub") "dub" else "sub"
+        val anilist = parts.getOrNull(4)?.takeIf { it.isNotBlank() && it != "0" }
         if (mal.isBlank() || episode.isBlank()) return false
 
+        val seenSubUrls = Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
         var found = false
         coroutineScope {
             val jobs = listOf(
                 async(Dispatchers.IO) {
-                    runCatching { AniHostsSources.kage(mal, episode, subtitleCallback, callback) }.getOrDefault(false)
+                    runCatching {
+                        AniHostsSources.kaze(mal, episode, anilist, seenSubUrls, subtitleCallback, callback)
+                    }.getOrDefault(false)
                 },
                 async(Dispatchers.IO) {
-                    runCatching { AniHostsSources.edge(mal, episode, audio, subtitleCallback, callback) }.getOrDefault(false)
+                    runCatching {
+                        AniHostsSources.edge(mal, episode, audio, seenSubUrls, subtitleCallback, callback)
+                    }.getOrDefault(false)
                 },
                 async(Dispatchers.IO) {
-                    runCatching { AniHostsSources.megaplay(mal, episode, audio, subtitleCallback, callback) }.getOrDefault(false)
+                    runCatching {
+                        AniHostsSources.megaplay(mal, episode, audio, anilist, seenSubUrls, subtitleCallback, callback)
+                    }.getOrDefault(false)
                 }
             )
             jobs.forEach { job -> found = job.await() || found }

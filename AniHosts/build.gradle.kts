@@ -1,12 +1,12 @@
-version = 1
+version = 2
 
 dependencies {
     implementation("androidx.appcompat:appcompat:1.7.0")
 }
 
 cloudstream {
-    description = "anihosts.xyz - Anime sub & dub with real episode names. All three of the site's servers: Kage - Multi audio (up to 6 audio tracks), Edge - Sub & Dub and Megaplay - Subbed, with complete subtitle sets (English, Spanish, Portuguese and more, full dialogue and signs tracks)"
-    authors = listOf("KSHITIJ8473")
+    description = "anihosts.xyz - Anime sub & dub with real episode names. All three of the site's servers: Kaze - Multi audio, Edge - Sub & Dub and Megaplay - Sub & Dub, with ASS, SRT and VTT subtitles"
+    authors = listOf("KSHITIJ8473", "csksy")
     status = 1
     tvTypes = listOf("Anime", "AnimeMovie", "OVA")
     language = "en"
