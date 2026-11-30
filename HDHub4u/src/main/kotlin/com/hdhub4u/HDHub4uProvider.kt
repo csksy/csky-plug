@@ -12,6 +12,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import org.json.JSONObject
 import org.jsoup.Jsoup
 import java.net.URI
@@ -307,10 +309,11 @@ class HDHub4uProvider : MainAPI() {
         val emitted = AtomicInteger(0)
         val lock = Any()
 
-        entries.chunked(8).forEach { chunk ->
-            coroutineScope {
-                chunk.map { entry ->
-                    async {
+        coroutineScope {
+            val gate = Semaphore(8)
+            entries.map { entry ->
+                async {
+                    gate.withPermit {
                         try {
                             for (resolved in HdhubSources.resolveEntry(entry, base)) {
                                 if (!seen.add(resolved.url)) continue
@@ -344,8 +347,8 @@ class HDHub4uProvider : MainAPI() {
                             Log.d(name, "resolve: ${e.message}")
                         }
                     }
-                }.awaitAll()
-            }
+                }
+            }.awaitAll()
         }
         return emitted.get() > 0
     }
