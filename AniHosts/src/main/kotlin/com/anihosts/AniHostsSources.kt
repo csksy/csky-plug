@@ -19,8 +19,10 @@ import javax.crypto.spec.SecretKeySpec
 /**
  * The three stream servers anihosts.xyz runs, resolved live:
  *
- *  Kaze   anihosts.xyz/p/home/embed/{mal|anilist}/{id}/{ep} -> state JSON -> uqload.vc
- *         (Dean Edwards packer) -> multi-audio master.m3u8 + English VTT sidecar
+ *  Kage   anihosts.xyz/p/home/embed/{mal|anilist}/{id}/{ep} -> state JSON -> uqload.vc
+ *         (Dean Edwards packer) -> multi-audio master.m3u8 + English VTT sidecar.
+ *         The uqload nginx 403s any request carrying a uqload Referer or Origin and
+ *         occasionally serves an ad "promo" master; fetch with a bare UA and retry.
  *  Edge   {origin}/v/{mal}/{ep}/{sub|dub}.m3u8 via srv-pick.json ranked origins.
  *         Subtitles from cdn.anihosts.xyz/{mal}/{ep} (fallback cdn.animetvplus.site):
  *         typeset ASS emitted directly as .ass; native SRT/VTT emitted cleanly.
@@ -32,9 +34,14 @@ object AniHostsSources {
     const val SRC = "AniHosts"
     const val UA = AniHostsApi.UA
 
-    private const val KAZE_LABEL = "Kaze - Multi audio"
-    private const val EDGE_LABEL = "Edge - Sub & Dub"
-    private const val MEGA_LABEL = "Megaplay - Sub & Dub"
+    private const val KAZE_LABEL = "Kage - Multi audio"
+    private const val EDGE_SUB_LABEL = "Edge - Sub"
+    private const val EDGE_DUB_LABEL = "Edge - Dub"
+    private const val MEGA_SUB_LABEL = "Megaplay - Subbed"
+    private const val MEGA_DUB_LABEL = "Megaplay - Dubbed"
+
+    private fun edgeLabel(audio: String) = if (audio == "dub") EDGE_DUB_LABEL else EDGE_SUB_LABEL
+    private fun megaLabel(audio: String) = if (audio == "dub") MEGA_DUB_LABEL else MEGA_SUB_LABEL
 
     // ================================================================== helpers
 
@@ -114,23 +121,34 @@ object AniHostsSources {
                 }.getOrNull() ?: continue
 
                 val setupSource = unpackPacker(embedHtml) ?: embedHtml
-                val master = Regex("""file:"([^"]+\.m3u8[^"]*)"""").find(setupSource)?.groupValues?.get(1)
-                    ?.takeIf { it.startsWith("http") } ?: continue
+                val rawFile = (
+                    Regex("""sources:\[\{file:"([^"]+)"""").find(setupSource)?.groupValues?.get(1)
+                        ?: Regex("""file:"([^"]+)"""").find(setupSource)?.groupValues?.get(1)
+                )?.takeIf { it.startsWith("http") } ?: continue
+                val isHls = rawFile.contains(".m3u8")
+                val master = rawFile
 
-                val embedOrigin = Regex("""https?://([^/]+)""").find(src)?.groupValues?.get(1)
-                    ?.let { "https://$it" } ?: "https://uqload.vc"
-                val playHeaders = mapOf(
-                    "User-Agent" to UA,
-                    "Origin" to embedOrigin,
-                    "Referer" to "$embedOrigin/"
-                )
+                // The uqload CDN 403s master/segment fetches that carry a uqload
+                // Referer or Origin (and browsers get a different ad "promo" master
+                // for foreign referrers) - always talk to it with a bare UA only.
+                val playHeaders = mapOf("User-Agent" to UA)
 
-                val masterText = runCatching {
-                    app.get(master, headers = playHeaders, timeout = 20L).text
-                }.getOrNull()
-                val promo = masterText != null && masterText.startsWith("#EXTM3U") &&
-                    !masterText.contains("TYPE=AUDIO") && masterText.contains("index.m3u8")
-                if (promo && round == 0) continue
+                var masterText: String? = null
+                if (isHls) {
+                    for (attempt in 0 until 2) {
+                        val text = runCatching {
+                            app.get(master, headers = playHeaders, timeout = 20L).text
+                        }.getOrNull()
+                        if (text != null && text.startsWith("#EXTM3U")) {
+                            val promo = !text.contains("TYPE=AUDIO") && text.contains("index.m3u8")
+                            if (!promo) {
+                                masterText = text
+                                break
+                            }
+                        }
+                        if (attempt == 0) kotlinx.coroutines.delay(1500)
+                    }
+                }
 
                 for (m in Regex("""file:"([^"]+\.(?:vtt|srt))",label:"([^"]*)",kind:"captions"""").findAll(setupSource)) {
                     val subUrl = m.groupValues[1]
@@ -146,8 +164,10 @@ object AniHostsSources {
 
                 val height = masterText?.let { runCatching { bestHeight(it) }.getOrDefault(0) } ?: 0
                 callback(
-                    newExtractorLink(SRC, KAZE_LABEL, master, type = ExtractorLinkType.M3U8) {
-                        this.referer = "$embedOrigin/"
+                    newExtractorLink(
+                        SRC, KAZE_LABEL, master,
+                        type = if (isHls) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
+                    ) {
                         this.headers = playHeaders
                         if (height > 0) quality = height
                     }
@@ -228,7 +248,7 @@ object AniHostsSources {
         master ?: return false
 
         callback(
-            newExtractorLink(SRC, EDGE_LABEL, master, type = ExtractorLinkType.M3U8) {
+            newExtractorLink(SRC, edgeLabel(kind), master, type = ExtractorLinkType.M3U8) {
                 this.referer = "${AniHostsApi.SITE}/"
                 this.headers = mapOf("User-Agent" to UA)
                 val h = masterText?.let { bestHeight(it) } ?: 0
@@ -275,7 +295,7 @@ object AniHostsSources {
         val root = AniHostsApi.cdnTracks(mal, episode) ?: return
         val tracks = root.optJSONArray("tracks") ?: return
 
-        val wantedRoles = if (kind == "dub") setOf("signs", "dubtitle") else setOf("full", "signs")
+        val wantedRoles = if (kind == "dub") setOf("dubtitle", "full", "signs") else setOf("full", "signs", "dubtitle")
 
         data class RankedTrack(val idx: Int, val track: JSONObject)
 
@@ -290,27 +310,17 @@ object AniHostsSources {
 
         val sorted = candidates.sortedWith(compareBy(
             { rt ->
-                if (kind == "dub") {
-                    when (rt.track.optString("role").lowercase()) {
-                        "signs" -> 0
-                        "dubtitle" -> 1
-                        else -> 2
-                    }
-                } else {
-                    if (rt.track.optBoolean("default", false)) 0 else 1
+                val role = rt.track.optString("role").lowercase()
+                when {
+                    kind == "dub" && role == "dubtitle" -> 0
+                    kind == "dub" && role == "full" -> 1
+                    kind == "dub" -> 2
+                    role == "full" -> 0
+                    role == "signs" -> 1
+                    else -> 2
                 }
             },
-            { rt ->
-                if (kind == "dub") {
-                    if (rt.track.optBoolean("default", false)) 0 else 1
-                } else {
-                    when (rt.track.optString("role").lowercase()) {
-                        "full" -> 0
-                        "signs" -> 1
-                        else -> 2
-                    }
-                }
-            },
+            { rt -> if (rt.track.optBoolean("default", false)) 0 else 1 },
             { rt ->
                 val lang = rt.track.optString("lang").lowercase()
                 val label = rt.track.optString("label").lowercase()
@@ -568,9 +578,9 @@ object AniHostsSources {
         val hasAudioRendition = masterText != null &&
             Regex("""#EXT-X-MEDIA:TYPE=AUDIO[^\r\n]*URI="""").containsMatchIn(masterText)
 
-        if (hasAudioRendition && masterText != null) {
+        if (masterText != null && hasAudioRendition) {
             callback(
-                newExtractorLink(SRC, MEGA_LABEL, signed, type = ExtractorLinkType.M3U8) {
+                newExtractorLink(SRC, megaLabel(kind), signed, type = ExtractorLinkType.M3U8) {
                     this.referer = "https://megaplay.buzz/"
                     this.headers = megaHeaders()
                     val h = bestHeight(masterText)
@@ -598,7 +608,7 @@ object AniHostsSources {
                             callback(
                                 newExtractorLink(
                                     SRC,
-                                    if (quality != null) "$MEGA_LABEL ${quality}p" else MEGA_LABEL,
+                                    if (quality != null) "${megaLabel(kind)} ${quality}p" else megaLabel(kind),
                                     signUrl(variant, cfg.tokenSecret),
                                     type = ExtractorLinkType.M3U8
                                 ) {
@@ -617,7 +627,7 @@ object AniHostsSources {
             if (emitted) return true
 
             callback(
-                newExtractorLink(SRC, MEGA_LABEL, signed, type = ExtractorLinkType.M3U8) {
+                newExtractorLink(SRC, megaLabel(kind), signed, type = ExtractorLinkType.M3U8) {
                     this.referer = "https://megaplay.buzz/"
                     this.headers = megaHeaders()
                     val h = bestHeight(masterText)
@@ -628,7 +638,7 @@ object AniHostsSources {
         }
 
         callback(
-            newExtractorLink(SRC, MEGA_LABEL, signed, type = ExtractorLinkType.M3U8) {
+            newExtractorLink(SRC, megaLabel(kind), signed, type = ExtractorLinkType.M3U8) {
                 this.referer = "https://megaplay.buzz/"
                 this.headers = megaHeaders()
             }

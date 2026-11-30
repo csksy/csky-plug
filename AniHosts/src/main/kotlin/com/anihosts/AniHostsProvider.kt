@@ -32,8 +32,8 @@ import java.util.concurrent.ConcurrentHashMap
 
 /**
  * anihosts.xyz - every anime, OVA and movie the site carries, with real episode names
- * and all three servers under each episode: Kaze - Multi audio, Edge - Sub & Dub, and
- * Megaplay - Sub & Dub. Sub and dub are separated across series, seasons, OVAs, and movies.
+ * and all three servers under each episode: Kage - Multi audio, Edge - Sub & Dub, and
+ * Megaplay - Subbed & Dubbed. Sub and dub are separated across series, seasons, OVAs, and movies.
  */
 class AniHostsProvider : MainAPI() {
 
