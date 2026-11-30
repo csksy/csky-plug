@@ -42,7 +42,7 @@ object AniHostsSources {
 
     // ================================================================== helpers
 
-    private fun emitSubtitle(
+    private suspend fun emitSubtitle(
         label: String,
         url: String,
         headers: Map<String, String>,
@@ -141,8 +141,8 @@ object AniHostsSources {
             val masterText = runCatching {
                 app.get(master, headers = playHeaders, timeout = 20L).text
             }.getOrNull()
-            val promo = masterText != null && masterText!!.startsWith("#EXTM3U") &&
-                !masterText!!.contains("TYPE=AUDIO") && masterText!!.contains("index.m3u8")
+            val promo = masterText != null && masterText.startsWith("#EXTM3U") &&
+                !masterText.contains("TYPE=AUDIO") && masterText.contains("index.m3u8")
             if (promo && round == 0) continue // stale round - re-mint everything
 
             // caption sidecars next to the stream (English is the one uqload carries)
@@ -465,8 +465,9 @@ object AniHostsSources {
         }
 
         // t={sub|dub} mirrors the site player's withAudioType(); token from the HMAC
-        val sep = if (master!!.contains('?')) "&" else "?"
-        val stamped = "$master${sep}t=$kind"
+        val masterUrl: String = master
+        val sep = if (masterUrl.contains('?')) "&" else "?"
+        val stamped = "$masterUrl${sep}t=$kind"
         val signed = signUrl(stamped)
         val masterText = runCatching {
             app.get(signed, headers = megaHeaders(), timeout = 20L).text
@@ -474,7 +475,7 @@ object AniHostsSources {
 
         // one link per quality variant when the master lists them
         if (masterText != null && masterText.startsWith("#EXTM3U")) {
-            val base = master!!.substringBefore('?').substringBeforeLast('/') + "/"
+            val base = masterUrl.substringBefore('?').substringBeforeLast('/') + "/"
             val lines = masterText.lines()
             var i = 0
             var emitted = false
