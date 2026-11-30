@@ -3,6 +3,9 @@ package com.hdhub4u
 import android.util.Base64
 import com.lagradost.cloudstream3.app
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
@@ -48,6 +51,33 @@ object HdhubSources {
 
     @Volatile
     private var cachedAt = 0L
+
+    private data class HtmlCache(val value: String, val at: Long)
+
+    private val htmlCache = LinkedHashMap<String, HtmlCache>(64, 0.75f, true)
+    private val htmlLock = Any()
+    private const val HTML_TTL = 2 * 60_000L
+    private const val HTML_MAX = 32
+
+    private fun cachedHtml(url: String): String? {
+        synchronized(htmlLock) {
+            val entry = htmlCache[url] ?: return null
+            if (System.currentTimeMillis() - entry.at > HTML_TTL) {
+                htmlCache.remove(url)
+                return null
+            }
+            return entry.value
+        }
+    }
+
+    private fun cacheHtml(url: String, value: String) {
+        synchronized(htmlLock) {
+            htmlCache[url] = HtmlCache(value, System.currentTimeMillis())
+            while (htmlCache.size > HTML_MAX) {
+                htmlCache.remove(htmlCache.keys.first())
+            }
+        }
+    }
 
     fun headers(referer: String? = null): Map<String, String> {
         val map = linkedMapOf(
@@ -111,12 +141,19 @@ object HdhubSources {
         return FALLBACK_DOMAIN
     }
 
+    suspend fun page(url: String, referer: String? = null): String? {
+        return text(url, referer, timeout = 30_000L)
+    }
+
     private suspend fun text(
         url: String,
         referer: String? = null,
-        timeout: Long = 20_000L,
+        timeout: Long = 15_000L,
         allowRedirects: Boolean = true
     ): String? {
+        if (allowRedirects) {
+            cachedHtml(url)?.let { return it }
+        }
         return try {
             val res = app.get(
                 url,
@@ -124,10 +161,35 @@ object HdhubSources {
                 timeout = timeout,
                 allowRedirects = allowRedirects
             )
-            if (res.isSuccessful) res.text else null
+            if (res.isSuccessful) {
+                if (allowRedirects && res.code == 200 && res.text.isNotEmpty() &&
+                    res.text.length <= 500_000
+                ) {
+                    cacheHtml(url, res.text)
+                }
+                res.text
+            } else {
+                null
+            }
         } catch (e: Exception) {
             if (e is CancellationException) throw e
             null
+        }
+    }
+
+    private suspend fun probeVideo(url: String, hdrs: Map<String, String>): Boolean {
+        val host = HdhubPages.hostOf(url)
+        if ("stape" !in host && "streamtape" !in host) return true
+        return try {
+            val res = app.get(
+                url,
+                headers = hdrs + mapOf("Range" to "bytes=0-1023"),
+                timeout = 8_000L
+            )
+            res.isSuccessful && (res.code == 200 || res.code == 206)
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            false
         }
     }
 
@@ -142,11 +204,11 @@ object HdhubSources {
                 } else if (target.url.endsWith(".m3u8") || "master.txt" in target.url) {
                     out.add(HdhubResolved(target.name, target.url, target.headers, true))
                 }
-            } else {
+            } else if (probeVideo(target.url, target.headers)) {
                 out.add(HdhubResolved(target.name, target.url, target.headers, false))
             }
         }
-        return out.distinctBy { it.url }.take(12)
+        return out.distinctBy { it.url }.take(40)
     }
 
     private suspend fun resolveChain(url: String, base: String, depth: Int): List<HdhubTarget> {
@@ -157,15 +219,15 @@ object HdhubSources {
                 val target = idLinkTarget(url, base) ?: return emptyList()
                 resolveChain(target, base, depth + 1)
             }
-            "hblinks" in host -> hblinksTargets(url, base).flatMap { resolveChain(it, base, depth + 1) }
-            "hubdrive" in host -> hubdriveLinks(url, base).flatMap { resolveChain(it, base, depth + 1) }
+            "hblinks" in host -> resolveAll(hblinksTargets(url, base), base, depth + 1)
+            "hubdrive" in host -> resolveAll(hubdriveLinks(url, base), base, depth + 1)
             "hubcloud" in host -> hubcloudDirect(url, base).map {
                 HdhubTarget(it.first, it.second, headers(base), false)
             }
             "hubcdn" in host -> hubcdnDirect(url, base)?.let {
                 listOf(HdhubTarget("Instant", it, headers(base), false))
             } ?: emptyList()
-            "4khdhub" in host -> fourKLinks(url, base).flatMap { resolveChain(it, base, depth + 1) }
+            "4khdhub" in host -> resolveAll(fourKLinks(url, base), base, depth + 1)
             else -> listOf(
                 HdhubTarget(
                     "Server",
@@ -174,6 +236,14 @@ object HdhubSources {
                     url.endsWith(".m3u8") || "master.txt" in url
                 )
             )
+        }
+    }
+
+    private suspend fun resolveAll(urls: List<String>, base: String, depth: Int): List<HdhubTarget> {
+        return urls.chunked(4).flatMap { chunk ->
+            coroutineScope {
+                chunk.map { async { resolveChain(it, base, depth) } }.awaitAll()
+            }.flatten()
         }
     }
 
@@ -422,58 +492,91 @@ object HdhubSources {
         if (generateUrl != null) {
             val absoluteGenerate = HdhubPages.absolute(generateUrl, "https://${HdhubPages.hostOf(url)}")
             generateBaseUrl = absoluteGenerate
-            generateHtml = text(absoluteGenerate, url, timeout = 25_000L)
-        }
-        if (generateHtml != null) {
-            for (match in Regex(""""(https?://[^"\\]+r2\.cloudflarestorage\.com/[^"\\]+)"""")
-                .findAll(generateHtml)) {
-                out.add("T3 Server" to match.groupValues[1].replace("\\u0026", "&").replace("\\/", "/"))
-            }
+            generateHtml = text(absoluteGenerate, url, timeout = 20_000L)
         }
         val scopes = mutableListOf<Pair<String, org.jsoup.nodes.Document>>()
         if (generateHtml != null) scopes.add(generateHtml to Jsoup.parse(generateHtml, generateBaseUrl ?: url))
         scopes.add(html to soup)
         for ((scopeHtml, scope) in scopes) {
-            for (anchor in scope.select("center a[href], div.vd a[href], a[href]")) {
+            for (anchor in scope.select("a[href]")) {
                 val href = anchor.absUrl("href").ifBlank { anchor.attr("href") }
-                val text = anchor.text().lowercase()
                 if (!href.startsWith("http") || HdhubPages.isJunk(href)) continue
-                when {
-                    "r2.cloudflarestorage.com" in href || ".r2.dev" in href ->
-                        out.add("T3 Server" to href)
-                    "pixeldrain" in href || "pixeldrain" in text || "pixelserver" in text ||
-                        "pixel.hubcloud" in href ->
-                        pixelFileUrl(scopeHtml, href)?.let { out.add("PixelDrain" to it) }
-                    "instant download" in text || "instant dl" in text -> {
-                        try {
-                            val res = app.get(href, headers = headers(), timeout = 12_000L, allowRedirects = false)
-                            val location = res.headers["location"] ?: ""
-                            if (location.isNotBlank()) {
-                                val direct = when {
-                                    "url=" in location -> location.substringAfter("url=")
-                                    "link=" in location -> location.substringAfter("link=")
-                                    else -> location
-                                }
-                                if (direct.startsWith("http")) out.add("Instant" to direct)
-                            }
-                        } catch (e: Exception) {
-                            if (e is CancellationException) throw e
-                        }
-                    }
+                val id = anchor.id().lowercase()
+                val text = anchor.text().lowercase()
+                val name = when {
+                    id == "s3" || "fslv2" in text -> "FSLv2"
+                    id == "fsl" || "fsl server" in text -> "FSL"
+                    id == "t3dl" || "t3 server" in text -> "T3"
+                    id == "pxl-1" || "pixelserver" in text -> "PixelDrain"
+                    "10gbps" in text -> "10Gbps"
+                    "buzz" in text -> "Buzz"
+                    "instant" in text -> "Instant"
+                    else -> null
+                } ?: continue
+                val resolved = when (name) {
+                    "T3" -> resolveRedirect(href, base) ?: continue
+                    "PixelDrain" -> pixelFileUrl(scopeHtml, href) ?: continue
+                    "10Gbps" -> resolveRedirectChain(href, base) ?: continue
+                    "Buzz" -> resolveRedirectChain(href, base) ?: continue
+                    "Instant" -> resolveRedirect(href, base) ?: continue
+                    else -> href
                 }
+                if (resolved.startsWith("http")) out.add(name to resolved)
             }
         }
-        val t3 = soup.selectFirst("#t3dl")
-        if (t3 != null) {
-            val href = t3.absUrl("href").ifBlank { t3.attr("href") }
-            if (href.startsWith("http")) out.add("T3 Server" to href)
+        if (generateHtml != null) {
+            for (match in Regex(""""(https?://[^"\\]+r2\.cloudflarestorage\.com/[^"\\]+)"""")
+                .findAll(generateHtml)) {
+                val link = match.groupValues[1].replace("\\u0026", "&").replace("\\/", "/")
+                if (out.none { it.second == link }) out.add("T3" to link)
+            }
         }
         val seen = mutableSetOf<String>()
         val result = mutableListOf<Pair<String, String>>()
         for ((name, link) in out) {
             if (link.startsWith("http") && seen.add(link)) result.add(name to link)
         }
-        return result.take(6)
+        return result.take(10)
+    }
+
+    private suspend fun resolveRedirect(url: String, base: String): String? {
+        return try {
+            val res = app.get(url, headers = headers(base), timeout = 15_000L, allowRedirects = false)
+            val location = res.headers["location"] ?: ""
+            if (location.startsWith("http")) location else null
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            null
+        }
+    }
+
+    private suspend fun resolveRedirectChain(url: String, base: String, depth: Int = 0): String? {
+        if (depth > 3) return null
+        return try {
+            val res = app.get(url, headers = headers(base), timeout = 15_000L, allowRedirects = false)
+            val location = res.headers["location"] ?: ""
+            if (location.startsWith("http")) {
+                val direct = listOf(
+                    "r2.cloudflarestorage", ".r2.dev", "googleusercontent",
+                    "pixeldrain", "fuckingfast"
+                ).any { it in location }
+                if (direct) location else resolveRedirectChain(location, base, depth + 1)
+            } else if (res.isSuccessful) {
+                val type = res.headers["content-type"] ?: ""
+                if (type.startsWith("video") || type.contains("mpegurl") ||
+                    type.contains("octet-stream")
+                ) {
+                    url
+                } else {
+                    null
+                }
+            } else {
+                null
+            }
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            null
+        }
     }
 
     private suspend fun hubdriveLinks(url: String, base: String): List<String> {
@@ -487,7 +590,7 @@ object HdhubSources {
                 } else {
                     null
                 }
-            }.distinct().take(8)
+            }.distinct().take(20)
         }
         val out = mutableListOf<String>()
         for (anchor in soup.select("a[href]")) {
@@ -496,7 +599,7 @@ object HdhubSources {
             val host = HdhubPages.hostOf(href)
             if ("hubcloud" in host || "hubcdn" in host) out.add(href)
         }
-        return out.distinct().take(8)
+        return out.distinct().take(12)
     }
 
     private suspend fun hblinksTargets(url: String, base: String): List<String> {
@@ -508,7 +611,7 @@ object HdhubSources {
             if (!href.startsWith("http") || HdhubPages.isJunk(href)) continue
             if (HdhubPages.isDownloadHost(href) || HdhubPages.isWatchHost(href)) out.add(href)
         }
-        return out.distinct().take(8)
+        return out.distinct().take(12)
     }
 
     private suspend fun fourKLinks(url: String, base: String): List<String> {
@@ -517,7 +620,7 @@ object HdhubSources {
         return soup.select("a[href]").mapNotNull { anchor ->
             val href = anchor.absUrl("href").ifBlank { anchor.attr("href") }
             if ("greenmotors" in HdhubPages.hostOf(href)) href else null
-        }.distinct().take(4)
+        }.distinct().take(12)
     }
 
     private suspend fun idLinkTarget(url: String, base: String): String? {

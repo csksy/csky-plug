@@ -9,7 +9,8 @@ data class HdhubCard(
     val url: String,
     val poster: String?,
     val series: Boolean,
-    val year: Int?
+    val year: Int?,
+    val season: Int?
 )
 
 data class HdhubEntry(
@@ -48,16 +49,22 @@ object HdhubPages {
     private val qualityRegex = Regex("""(?i)\b(2160p|1440p|1080[pi]|720[pi]|480[pi]|360p|4k|8k|uhd|2k|60fps)\b""")
     private val junkRegex = Regex(
         """(?i)sugarke|parklogic|linkrit|telegram|t\.me|whatsapp|facebook|twitter|pinterest|""" +
-            """google\.com/search|imdb\.com|youtube\.com|hdhub4u\.[a-z]{2,6}|""" +
+            """google\.com/search|imdb\.com|youtube\.com|""" +
             """/tg/|winexch|a-ads|pixabay|scene-source|vglist|sharethis|catimages|image\.tmdb|""" +
             """fonts\.|gstatic|schema\.org|w\.org|gravatar|myimg|snvhost|bonuscaf|hubcloud\.fans"""
     )
     private val watchHosts = listOf("playdrive", "play4u", "hdstream4u", "vidaraa", "hubstream", "turboembed")
     private val downloadHosts = listOf("hubcdn", "hubdrive", "hubcloud", "greenmotors", "hblinks", "4khdhub")
 
+    private val noiseRegex = Regex(
+        """[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F\u00AD\u200B-\u200F\u202A-\u202E""" +
+            """\uFE00-\uFE0F\uE000-\uF8FF\u4E00-\u9FFF\u3400-\u4DBF\u3040-\u30FF""" +
+            """\uAC00-\uD7AF\u31C0-\u31EF\u3000-\u303F\uFF00-\uFFEF]+"""
+    )
+
     fun cleanText(text: String?): String {
         val t = text?.replace('\u00a0', ' ') ?: ""
-        return t.replace(Regex("""\s+"""), " ").trim()
+        return t.replace(noiseRegex, " ").replace(Regex("""\s+"""), " ").trim()
     }
 
     fun hostOf(url: String): String {
@@ -106,6 +113,12 @@ object HdhubPages {
             raw.replace("&#8211;", "-").replace("&#8217;", "'").replace("&#038;", "&").replace("&amp;", "&")
         )
         text = text.replace(Regex("""(?i)^\s*download\s+"""), "")
+        text = text.replace(Regex("""^[\s;,:._-]+"""), "")
+        repeat(5) {
+            val tag = Regex("""^\s*\[[^\]]{0,40}\]\s*""").find(text) ?: return@repeat
+            text = text.substring(tag.range.last + 1)
+        }
+        text = text.replace(Regex("""^[\s;,:._-]+"""), "")
         text = text.split("|")[0].split("[")[0].trim()
         val group = nameGroup.find(text)
         text = if (group != null) group.groupValues[1] else {
@@ -200,7 +213,8 @@ object HdhubPages {
                     url = absolute(href, base),
                     poster = poster,
                     series = looksLikeSeries(title),
-                    year = yearOf(title)
+                    year = yearOf(title),
+                    season = seasonOf(title)
                 )
             )
         }

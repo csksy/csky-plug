@@ -13,6 +13,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import org.json.JSONObject
+import org.jsoup.Jsoup
 import java.net.URI
 import java.net.URLEncoder
 import java.util.Collections
@@ -56,13 +57,22 @@ class HDHub4uProvider : MainAPI() {
         }
     }
 
+    private fun displayName(name: String, season: Int?): String {
+        return if (season != null && !name.contains("season", ignoreCase = true)) {
+            "$name (Season $season)"
+        } else {
+            name
+        }
+    }
+
     private fun HdhubCard.toSearchResponse(): SearchResponse? {
+        val title = displayName(name, season)
         return if (series) {
-            newTvSeriesSearchResponse(name, url, TvType.TvSeries) {
+            newTvSeriesSearchResponse(title, url, TvType.TvSeries) {
                 this.posterUrl = poster
             }
         } else {
-            newMovieSearchResponse(name, url, TvType.Movie) {
+            newMovieSearchResponse(title, url, TvType.Movie) {
                 this.posterUrl = poster
             }
         }
@@ -119,19 +129,20 @@ class HDHub4uProvider : MainAPI() {
             val url = if (!path.isNullOrBlank()) "$base$path" else slug
             val title = HdhubPages.titleOf(item.optString("name"))
             if (title.isBlank() || !url.startsWith("http")) continue
+            val display = displayName(title, HdhubPages.seasonOf(item.optString("name")))
             val poster = item.optString("image").takeIf { it.startsWith("http") }
             val series = item.optBoolean("is_show", false) ||
                 HdhubPages.looksLikeSeries(item.optString("name")) ||
                 item.optString("caption").startsWith("S", ignoreCase = true)
             if (series) {
                 out.add(
-                    newTvSeriesSearchResponse(title, url, TvType.TvSeries) {
+                    newTvSeriesSearchResponse(display, url, TvType.TvSeries) {
                         this.posterUrl = poster
                     }
                 )
             } else {
                 out.add(
-                    newMovieSearchResponse(title, url, TvType.Movie) {
+                    newMovieSearchResponse(display, url, TvType.Movie) {
                         this.posterUrl = poster
                     }
                 )
@@ -147,7 +158,8 @@ class HDHub4uProvider : MainAPI() {
     private suspend fun typesenseSearch(query: String, base: String): List<SearchResponse> {
         val encoded = URLEncoder.encode(query, "UTF-8")
         val url = "https://search.pingora.fyi/collections/post/documents/search?q=$encoded" +
-            "&query_by=post_title,category&query_by_weights=4,2&sort_by=sort_by_date:desc" +
+            "&query_by=post_title,category,stars,director,imdb_id" +
+            "&query_by_weights=4,2,2,2,4&sort_by=sort_by_date:desc" +
             "&limit=20&highlight_fields=none&use_cache=true&page=1"
         val text = try {
             val res = app.get(
@@ -181,16 +193,17 @@ class HDHub4uProvider : MainAPI() {
             val postUrl = if (!path.isNullOrBlank()) "$base$path" else permalink
             val postName = HdhubPages.titleOf(title)
             if (postName.isBlank()) continue
+            val display = displayName(postName, HdhubPages.seasonOf(title))
             val poster = document.optString("post_thumbnail").takeIf { it.startsWith("http") }
             if (HdhubPages.looksLikeSeries(title)) {
                 out.add(
-                    newTvSeriesSearchResponse(postName, postUrl, TvType.TvSeries) {
+                    newTvSeriesSearchResponse(display, postUrl, TvType.TvSeries) {
                         this.posterUrl = poster
                     }
                 )
             } else {
                 out.add(
-                    newMovieSearchResponse(postName, postUrl, TvType.Movie) {
+                    newMovieSearchResponse(display, postUrl, TvType.Movie) {
                         this.posterUrl = poster
                     }
                 )
@@ -203,13 +216,14 @@ class HDHub4uProvider : MainAPI() {
 
     override suspend fun load(url: String): LoadResponse? {
         val base = currentDomain()
-        val doc = try {
-            app.get(url, headers = HdhubSources.headers("$base/"), timeout = 30_000L).document
+        val html = try {
+            HdhubSources.page(url, "$base/")
         } catch (e: Exception) {
             if (e is CancellationException) throw e
             Log.d(name, "load: ${e.message}")
-            return null
-        }
+            null
+        } ?: return null
+        val doc = Jsoup.parse(html, url)
         val detail = HdhubPages.parseDetail(doc, url) ?: return null
 
         if (detail.series) {
@@ -270,14 +284,14 @@ class HDHub4uProvider : MainAPI() {
         }
 
         val base = currentDomain()
-        val doc = try {
-            app.get(postUrl, headers = HdhubSources.headers("$base/"), timeout = 30_000L).document
+        val html = try {
+            HdhubSources.page(postUrl, "$base/")
         } catch (e: Exception) {
             if (e is CancellationException) throw e
             Log.d(name, "loadLinks: ${e.message}")
-            return false
-        }
-        val detail = HdhubPages.parseDetail(doc, postUrl) ?: return false
+            null
+        } ?: return false
+        val detail = HdhubPages.parseDetail(Jsoup.parse(html, postUrl), postUrl) ?: return false
         val entries = when (markerValue) {
             null, "pack" -> detail.packEntries
             else -> {
@@ -293,7 +307,7 @@ class HDHub4uProvider : MainAPI() {
         val emitted = AtomicInteger(0)
         val lock = Any()
 
-        entries.chunked(4).forEach { chunk ->
+        entries.chunked(8).forEach { chunk ->
             coroutineScope {
                 chunk.map { entry ->
                     async {
@@ -302,7 +316,7 @@ class HDHub4uProvider : MainAPI() {
                                 if (!seen.add(resolved.url)) continue
                                 val link = newExtractorLink(
                                     source = name,
-                                    name = "${entry.label} ${resolved.name}".trim(),
+                                    name = "${entry.quality} ${resolved.name}".trim(),
                                     url = resolved.url,
                                     type = if (resolved.isM3u8) {
                                         ExtractorLinkType.M3U8
