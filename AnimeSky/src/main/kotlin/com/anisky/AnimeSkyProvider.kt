@@ -1,7 +1,6 @@
 package com.anisky
 
 import com.lagradost.cloudstream3.DubStatus
-import com.lagradost.cloudstream3.Episode
 import com.lagradost.cloudstream3.HomePageResponse
 import com.lagradost.cloudstream3.LoadResponse
 import com.lagradost.cloudstream3.MainAPI
@@ -10,15 +9,13 @@ import com.lagradost.cloudstream3.SearchResponse
 import com.lagradost.cloudstream3.SubtitleFile
 import com.lagradost.cloudstream3.TvType
 import com.lagradost.cloudstream3.addEpisodes
-import com.lagradost.cloudstream3.app
 import com.lagradost.cloudstream3.mainPageOf
 import com.lagradost.cloudstream3.newAnimeSearchResponse
 import com.lagradost.cloudstream3.newEpisode
 import com.lagradost.cloudstream3.newHomePageResponse
 import com.lagradost.cloudstream3.newMovieLoadResponse
 import com.lagradost.cloudstream3.newAnimeLoadResponse
-import com.lagradost.cloudstream3.utils.ExtractorLink
-import com.lagradost.nicehttp.NiceResponse
+import com.lagradost.cloudstream3.newSubtitleFile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -28,15 +25,20 @@ import org.json.JSONObject
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
-import android.util.Base64
-import java.util.Collections
-import java.util.concurrent.ConcurrentHashMap
+import java.net.URLDecoder
 
 /**
  * animesky.app - WordPress/torofilm multi-dub anime site.
  * Catalog: series & movies archives plus per-language category feeds; every
  * series page lists its seasons and the season ajax endpoint
  * (?action=action_select_season&season=N&post=ID) returns the episode grid.
+ *
+ * Episode/movie pages embed one iframe per "server" inside #options-N divs:
+ *  - ravok.buzz/video/<hash>  -> multi-audio HLS (ONE link, ExoPlayer audio menu)
+ *  - megaplay.buzz/stream/... -> sub/dub HLS (encrypted getSources API)
+ *  - multi-lang-plyr.php      -> one abyssplayer embed per language; each
+ *    resolves to whole-file sora MP4s. Languages already covered by the
+ *    ravok audio renditions are skipped so the list stays clean.
  */
 class AnimeSkyProvider : MainAPI() {
 
@@ -60,6 +62,13 @@ class AnimeSkyProvider : MainAPI() {
 
     companion object {
         private const val PER_PAGE = 12
+
+        /** site language name -> HLS 3-letter code (same mapping the site JS uses) */
+        private val LANGUAGE_CODES = mapOf(
+            "hindi" to "hin", "tamil" to "tam", "telugu" to "tel", "bengali" to "ben",
+            "malayalam" to "mal", "kannada" to "kan", "english" to "eng",
+            "japanese" to "jpn", "korean" to "kor"
+        )
     }
 
     // ------------------------------------------------------------------ html fetch
@@ -231,66 +240,137 @@ class AnimeSkyProvider : MainAPI() {
 
     // ------------------------------------------------------------------ links
 
+    private class PlayerOption(val index: Int, val src: String)
+
+    private fun parsePlayerOptions(html: String): List<PlayerOption> =
+        Regex("""<div\s+id="options-(\d+)"[^>]*>\s*<iframe[^>]*?(?:data-src|src)="([^"]+)"""")
+            .findAll(html)
+            .mapNotNull { m ->
+                val idx = m.groupValues[1].toIntOrNull() ?: return@mapNotNull null
+                val src = m.groupValues[2]
+                if (src.isBlank()) return@mapNotNull null
+                PlayerOption(idx, src)
+            }
+            .toList()
+
     /**
-     * Episode/movie page -> two player options:
-     *  - ravok.buzz iframe (multi-audio HLS, 240p..1080p)
-     *  - multi-lang-plyr.php iframe whose base64 payload maps every language to
-     *    an abyssplayer.com slug (direct range MP4s per quality)
+     * Episode/movie page -> one iframe per server:
+     *  - ravok   (Server N, multi-audio HLS)  -> single link, all languages
+     *  - megaplay (Server N sub/dub)          -> per-variant links + subs
+     *  - multi-lang-plyr (abyss)              -> sora MP4 per language, but
+     *    ONLY for languages the ravok master does not already provide as an
+     *    audio track (no per-language explosion when multi-audio covers it).
      */
     override suspend fun loadLinks(
         data: String,
         isCasting: Boolean,
         subtitleCallback: (SubtitleFile) -> Unit,
-        callback: (ExtractorLink) -> Unit
+        callback: (com.lagradost.cloudstream3.utils.ExtractorLink) -> Unit
     ): Boolean {
         val pageUrl = data.substringBefore('#')
         val html = AnimeSkySources.fetch(pageUrl, mainUrl) ?: return false
 
-        val ravokUrl = Regex("""https?://ravok\.buzz/video/[a-f0-9]+""").find(html)?.value
-        val multilang = Regex("""multi-lang-plyr\.php\?data=([^"']+)""").find(html)?.groupValues?.get(1)
+        val options = parsePlayerOptions(html)
+        if (options.isEmpty()) return false
 
-        val languages = mutableListOf<Pair<String, String>>() // language -> abyss embed
-        if (multilang != null) {
-            runCatching {
-                // url-encoded standard base64; keep literal '+' intact (URLDecoder would turn it into a space)
-                val decoded = java.net.URLDecoder.decode(multilang.replace("+", "%2B"), "UTF-8")
-                val b64 = decoded.replace('-', '+').replace('_', '/')
-                val padded = b64 + "=".repeat((4 - b64.length % 4) % 4)
-                val json = String(Base64.decode(padded, Base64.DEFAULT), Charsets.UTF_8)
-                val arr = JSONArray(json)
-                for (i in 0 until arr.length()) {
-                    val obj = arr.optJSONObject(i) ?: continue
-                    val language = obj.optString("language").trim()
-                    val link = obj.optString("link").takeIf { it.startsWith("http") } ?: continue
-                    if (language.isNotBlank()) languages.add(language to link)
+        val ravokOpts = options.filter { "ravok.buzz" in it.src }
+        val megaOpts = options.filter { "megaplay.buzz" in it.src }
+        val abyssOpts = options.filter { "multi-lang-plyr" in it.src }
+
+        var found = false
+        val ravokLangs = mutableSetOf<String>()
+
+        // --- ravok servers first: they also tell which languages are covered ---
+        coroutineScope {
+            val jobs = ravokOpts.map { opt ->
+                async(Dispatchers.IO) {
+                    val streams = runCatching {
+                        AnimeSkySources.resolveRavok(opt.src, "$mainUrl/", "Server ${opt.index + 1}")
+                    }.getOrDefault(emptyList())
+                    synchronized(ravokLangs) {
+                        streams.forEach { it.audioLanguages.forEach { l -> ravokLangs.add(l) } }
+                    }
+                    streams.forEach { AnimeSkySources.emitRavok(it, callback) }
+                    streams.isNotEmpty()
                 }
             }
+            found = found or jobs.awaitAll().any { it }
         }
 
-        val seen = Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
-        var found = false
+        // --- megaplay servers (sub/dub) ---
+        coroutineScope {
+            val jobs = megaOpts.map { opt ->
+                async(Dispatchers.IO) {
+                    val res = runCatching {
+                        AnimeSkySources.resolveMegaPlay(opt.src, "$mainUrl/")
+                    }.getOrNull() ?: return@async false
+                    val audio = Regex("""/(dub|sub)(?:[/?#]|$)""").find(opt.src)?.groupValues?.get(1) ?: "sub"
+                    val label = "Server ${opt.index + 1} ${audio.replaceFirstChar { it.uppercase() }}"
+                    AnimeSkySources.emitMegaPlay(label, res.m3u8, AnimeSkySources.MEGAPLAY, callback)
+                    for ((subLabel, subUrl) in res.subtitles) {
+                        runCatching {
+                            subtitleCallback(
+                                newSubtitleFile(subLabel, subUrl) {
+                                    this.headers = mapOf(
+                                        "User-Agent" to AnimeSkySources.UA,
+                                        "Referer" to "${AnimeSkySources.MEGAPLAY}/"
+                                    )
+                                }
+                            )
+                        }
+                    }
+                    true
+                }
+            }
+            found = found or jobs.awaitAll().any { it }
+        }
 
+        // --- abyss servers: only languages not covered by the ravok multi-audio ---
         coroutineScope {
             val jobs = mutableListOf<kotlinx.coroutines.Deferred<Boolean>>()
-
-            if (ravokUrl != null) {
-                jobs.add(async(Dispatchers.IO) {
-                    runCatching {
-                        AnimeSkySources.emitRavok(ravokUrl, "$mainUrl/", "AnimeSky", seen, callback)
-                    }.getOrDefault(false)
-                })
+            for (opt in abyssOpts) {
+                val languages = decodeMultiLang(opt.src)
+                for ((language, embed) in languages) {
+                    val code = LANGUAGE_CODES[language.lowercase()]
+                    if (code != null && code in ravokLangs) continue // multi-audio already has it
+                    jobs.add(async(Dispatchers.IO) {
+                        val streams = runCatching {
+                            AnimeSkySources.resolveAbyss(embed, pageUrl)
+                        }.getOrDefault(emptyList())
+                        val server = "Server ${opt.index + 1}"
+                        for (s in streams) {
+                            val codecNote = if (s.codec.equals("av1", true)) " (AV1)" else ""
+                            AnimeSkySources.emitAbyss(
+                                if (s.label.isBlank()) "$server • $language" else "$server • $language ${s.label}$codecNote",
+                                s,
+                                callback
+                            )
+                        }
+                        streams.isNotEmpty()
+                    })
+                }
             }
-
-            for ((language, link) in languages) {
-                jobs.add(async(Dispatchers.IO) {
-                    runCatching {
-                        AnimeSkySources.emitAbyss(link, language, "$mainUrl/", seen, callback)
-                    }.getOrDefault(false)
-                })
-            }
-
-            found = jobs.awaitAll().any { it }
+            found = found or jobs.awaitAll().any { it }
         }
         return found
+    }
+
+    /** multi-lang-plyr.php?data=<urlencoded base64 of [{"language":X,"link":Y}]> */
+    private fun decodeMultiLang(src: String): List<Pair<String, String>> {
+        val enc = src.substringAfter("data=", "").ifBlank { return emptyList() }
+        return runCatching {
+            // url-encoded standard base64; keep literal '+' intact (URLDecoder would turn it into a space)
+            val decoded = URLDecoder.decode(enc.replace("+", "%2B"), "UTF-8")
+            val b64 = decoded.replace('-', '+').replace('_', '/')
+            val padded = b64 + "=".repeat((4 - b64.length % 4) % 4)
+            val json = String(android.util.Base64.decode(padded, android.util.Base64.DEFAULT), Charsets.UTF_8)
+            val arr = JSONArray(json)
+            (0 until arr.length()).mapNotNull { i ->
+                val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                val language = o.optString("language").trim()
+                val link = o.optString("link").takeIf { it.startsWith("http") } ?: return@mapNotNull null
+                if (language.isNotBlank()) language to link else null
+            }
+        }.getOrDefault(emptyList())
     }
 }

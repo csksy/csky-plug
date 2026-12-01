@@ -9,6 +9,7 @@ class AnimeSkyPlugin : Plugin() {
     override fun load(context: Context) {
         registerMainAPI(AnimeSkyProvider())
         registerExtractorAPI(Ravok())
+        registerExtractorAPI(MegaPlay())
         registerExtractorAPI(AbyssPlayer())
     }
 }
