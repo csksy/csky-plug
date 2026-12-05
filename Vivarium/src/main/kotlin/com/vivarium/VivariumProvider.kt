@@ -34,7 +34,7 @@ class VivariumProvider : MainAPI() {
 
     // --------------------------------------------------------------- meta
 
-    private fun tmdbGet(path: String): JSONObject? {
+    private suspend fun tmdbGet(path: String): JSONObject? {
         val url = if (path.startsWith("http")) path else "$tmdb/tmdb/$path"
         return try {
             val res = app.get(
@@ -138,7 +138,7 @@ class VivariumProvider : MainAPI() {
         val year = (optYear(details, "release_date") ?: optYear(details, "first_air_date")) ?: 0
         val runtime = details.optInt("runtime").takeIf { it > 0 }
             ?: details.optJSONArray("episode_run_time")?.optInt(0)?.takeIf { it > 0 }
-        val rating = details.optDouble("vote_average").takeIf { it > 0 }?.times(10)?.toInt()
+        val score = details.optDouble("vote_average").takeIf { it > 0 }?.let { Score.from10(it.toInt()) }
         val genres = details.optJSONArray("genres").objs().map { it.optString("name") }
         val overview = details.optString("overview")
         val isAnime = genres.any { it.equals("Animation", true) } &&
@@ -149,7 +149,7 @@ class VivariumProvider : MainAPI() {
                 this.posterUrl = poster
                 this.backgroundPosterUrl = backdrop
                 this.year = year
-                this.rating = rating
+                this.score = score
                 this.tags = genres
                 this.plot = overview
                 this.duration = runtime
@@ -174,7 +174,7 @@ class VivariumProvider : MainAPI() {
             this.posterUrl = poster
             this.backgroundPosterUrl = backdrop
             this.year = year
-            this.rating = rating
+            this.score = score
             this.tags = genres
             this.plot = overview
             this.showStatus = getStatus(details.optString("status"))
@@ -203,7 +203,7 @@ class VivariumProvider : MainAPI() {
     }
 
     private fun optYear(obj: JSONObject, key: String): Int? =
-        obj.optString(key).takeIf { it.length() >= 4 }?.substring(0, 4)?.toIntOrNull()
+        obj.optString(key).takeIf { it.length >= 4 }?.substring(0, 4)?.toIntOrNull()
 
     private fun getStatus(s: String): ShowStatus? = when (s.lowercase()) {
         "returning series", "in production", "planned" -> ShowStatus.Ongoing
@@ -228,10 +228,9 @@ class VivariumProvider : MainAPI() {
             ?: return false
 
         for (sub in streams.subtitles) {
-            val label = sub.label ?: sub.lang ?: "en"
             runCatching {
                 subtitleCallback(
-                    newSubtitleFile(label, sub.url) {
+                    newSubtitleFile(sub.label ?: "sub", sub.url) {
                         this.headers = mapOf(
                             "User-Agent" to VivariumMeta.UA,
                             "Referer" to "${VivariumMeta.SITE}/",

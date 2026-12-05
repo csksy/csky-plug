@@ -1,11 +1,11 @@
-version = 1
+version = 2
 
 dependencies {
     implementation("androidx.appcompat:appcompat:1.7.0")
 }
 
 cloudstream {
-    description = "vivarium.st - TMDB-fronted movie/TV/anime streaming. Providers show up as they come online (Hermes, Poseidon, Hemera, Kratos, Pallas, Tyche, Orion, Theia, Rhea, Hyperion, Vivarium, Febbox and friends). Multi-audio HLS masters with selectable subs; falls back to a WebView resolver when the edge is strict."
+    description = "vivarium.st - movies, series and anime with TMDB metadata. Servers arrive live from the edge (Hermes, Poseidon, Hemera, Tyche, Rhea, Theia, Pallas, Hyperion, Kratos, Orion and friends) and play as multi-audio HLS with subtitle tracks in many languages."
     authors = listOf("KSHITIJ8473", "csksy")
     status = 1
     tvTypes = listOf("Movie", "TvSeries", "Anime")
