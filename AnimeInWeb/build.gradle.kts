@@ -1,13 +1,14 @@
-version = 4
+version = 10
 
 dependencies {
     implementation("androidx.appcompat:appcompat:1.7.0")
+    implementation("com.google.android.material:material:1.12.0")
 }
 
 cloudstream {
     language = "id"
     description = "Anime sub indo from AnimeInWeb with multiple qualities"
-    authors = listOf("raghav")
+    authors = listOf("KSHITIJ8473")
 
     status = 1
     tvTypes = listOf(

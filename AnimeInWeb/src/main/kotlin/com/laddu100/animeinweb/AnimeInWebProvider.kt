@@ -30,16 +30,13 @@ import com.raghav.donation.DonationManager
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
 import java.net.URI
 import java.net.URLEncoder
-import java.util.concurrent.ConcurrentHashMap
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
 import java.util.TimeZone
+import java.util.concurrent.ConcurrentHashMap
 
 class AnimeInWebProvider : MainAPI() {
     override var mainUrl = "https://animeinweb.com"
@@ -49,92 +46,48 @@ class AnimeInWebProvider : MainAPI() {
     override val hasDownloadSupport = true
     override val supportedTypes = setOf(TvType.Anime, TvType.AnimeMovie, TvType.OVA, TvType.TvSeries)
 
-    private val proxySecret = "animein-secure-proxy-key-123"
     private val imgHost = "https://xyz-api.animein.net"
-    private val apiHeaders = mapOf(
-        "x-proxy-secret" to proxySecret,
-        "Accept" to "application/json",
-        "User-Agent" to USER_AGENT
-    )
-    // the image host whitelists app-style agents while browser agents need a referer, send both
-    private val posterHeaders get() = mapOf(
-        "User-Agent" to IMG_USER_AGENT,
-        "Referer" to "$mainUrl/"
-    )
 
-    private val posterCache = ConcurrentHashMap<String, String>()
-    private val posterSemaphore = Semaphore(POSTER_CONCURRENCY)
+    // the image hosts whitelist requests that carry a site referer, the
+    // app's image loader sends these alongside every poster request
+    private val posterHeaders: Map<String, String>
+        get() = mapOf(
+            "User-Agent" to USER_AGENT,
+            "Referer" to "$mainUrl/"
+        )
 
-    // app image loaders skip the plugin's poster headers and the site's hosts reject those,
-    // so posters come from kitsu whose cdn serves every client; the site url stays the
-    // fallback for titles kitsu does not know
-    private suspend fun posterFor(title: String?, siteUrl: String?): String? {
-        val fallback = fixPosterUrl(siteUrl) ?: return null
-        val key = title?.trim()?.lowercase()?.takeIf { it.isNotEmpty() } ?: return fallback
-        posterCache[key]?.let { cached ->
-            return cached.takeIf { it.isNotEmpty() } ?: fallback
+    private data class CachedBody(val text: String, val at: Long, val ttl: Long)
+
+    private val responseCache = ConcurrentHashMap<String, CachedBody>()
+
+    private fun cacheTtl(url: String): Long = when {
+        url.contains("/home/data") -> 60_000L
+        url.contains("/schedule/data") -> 5 * 60_000L
+        url.contains("/explore/movie") -> 60_000L
+        url.contains("/movie/detail") -> 5 * 60_000L
+        url.contains("/movie/episode") -> 5 * 60_000L
+        else -> 30_000L
+    }
+
+    private fun cacheGet(url: String): String? {
+        if (!AnimeInWebSettings.cacheEnabled()) return null
+        val hit = responseCache[url] ?: return null
+        if (System.currentTimeMillis() - hit.at > hit.ttl) {
+            responseCache.remove(url)
+            return null
         }
-        return try {
-            val found = posterSemaphore.withPermit { kitsuPoster(key) }
-            // signed s3 urls expire within minutes, only permanent cdn urls are cached
-            if (found != null && !found.contains("X-Amz-")) posterCache[key] = found
-            else if (found == null) posterCache[key] = ""
-            found ?: fallback
-        } catch (_: Exception) {
-            fallback
+        return hit.text
+    }
+
+    private fun cachePut(url: String, text: String) {
+        if (!AnimeInWebSettings.cacheEnabled()) return
+        responseCache[url] = CachedBody(text, System.currentTimeMillis(), cacheTtl(url))
+        if (responseCache.size > 96) {
+            val cutoff = System.currentTimeMillis() - 5 * 60_000L
+            responseCache.entries.removeIf { it.value.at < cutoff }
         }
     }
 
-    private suspend fun kitsuPoster(key: String): String? {
-        val query = URLEncoder.encode(key, "UTF-8")
-        val text = app.get(
-            "$KITSU_API_URL/anime?filter[text]=$query&page%5Blimit%5D=5",
-            headers = mapOf(
-                "Accept" to "application/vnd.api+json",
-                "User-Agent" to USER_AGENT
-            )
-        ).text
-        val site = normalizeTitle(key)
-        var bestScore = 0
-        var bestUrl: String? = null
-        for (item in parseJson<KitsuEnvelope>(text).data) {
-            val attrs = item.attributes
-            val url = attrs.posterImage.large ?: attrs.posterImage.medium ?: attrs.posterImage.small ?: continue
-            val candidates = sequenceOf(attrs.canonicalTitle, attrs.titles["en"], attrs.titles["en_jp"])
-                .filterNotNull()
-                .distinct()
-            for (candidate in candidates) {
-                val score = titleMatchScore(site, normalizeTitle(candidate))
-                if (score > bestScore) {
-                    bestScore = score
-                    bestUrl = url
-                }
-            }
-        }
-        return bestUrl
-    }
-
-    private fun normalizeTitle(value: String): String = value.lowercase().filter { it.isLetterOrDigit() }
-
-    private fun titleTokens(value: String): List<String> =
-        value.lowercase().split(TITLE_TOKEN_SEPARATOR).filter { it.isNotEmpty() }
-
-    // 3 exact, 2 prefix of a long enough stem, 1 strong word overlap, 0 no match
-    private fun titleMatchScore(site: String, candidate: String): Int {
-        if (site.isEmpty() || candidate.isEmpty()) return 0
-        if (site == candidate) return 3
-        if (minOf(site.length, candidate.length) >= 6 &&
-            (candidate.startsWith(site) || site.startsWith(candidate))
-        ) return 2
-        val siteTokens = titleTokens(site).toSet()
-        val candidateTokens = titleTokens(candidate).toSet()
-        val shared = siteTokens.intersect(candidateTokens).size
-        val smallest = minOf(siteTokens.size, candidateTokens.size)
-        return if (shared >= 2 && shared * 10 >= smallest * 6) 1 else 0
-    }
-
-    // the API returns absolute poster urls and a few relative ones that
-    // belong to the xyz asset family
     private fun fixPosterUrl(url: String?): String? {
         val value = url?.takeIf { it.isNotBlank() } ?: return null
         return if (value.startsWith("http")) value else "$imgHost$value"
@@ -143,17 +96,31 @@ class AnimeInWebProvider : MainAPI() {
     private fun apiUrl(path: String): String = "$mainUrl/api/proxy/3/2$path"
 
     private suspend inline fun <reified T : Any> fetchJson(url: String): T {
-        var lastError: Exception? = null
-        repeat(2) { attempt ->
-            try {
-                val text = app.get(url, headers = apiHeaders).text
-                return parseJson<T>(text)
-            } catch (e: Exception) {
-                lastError = e
-                delay(800L * (attempt + 1))
-            }
+        cacheGet(url)?.let { return parseJson<T>(it) }
+
+        var headers = AnimeInWebAuth.authHeaders()
+        var response = app.get(url, headers = headers, timeout = 20_000L)
+        if (response.code == 401) {
+            headers = AnimeInWebAuth.retryAfterAuthFailure()
+            response = app.get(url, headers = headers, timeout = 20_000L)
         }
-        throw lastError ?: IllegalStateException("fetch failed")
+        if (response.code == 401) {
+            AnimeInWebAuth.clear()
+            throw AnimeInWebLoginRequired()
+        }
+        if (!response.isSuccessful) {
+            throw Exception("AnimeInWeb error ${response.code}")
+        }
+        val text = response.text
+        if (text.isBlank()) throw Exception("AnimeInWeb returned an empty response.")
+        if (text.contains("\"error\":true") && text.contains("\"data\":null")) {
+            if (text.contains("AUTH_REQUIRED") || text.contains("INVALID_ACCESS_TOKEN")) {
+                throw AnimeInWebLoginRequired()
+            }
+            throw Exception("AnimeInWeb returned an error response.")
+        }
+        cachePut(url, text)
+        return parseJson<T>(text)
     }
 
     private fun tvTypeOf(type: String?): TvType = when (type?.uppercase()) {
@@ -193,9 +160,9 @@ class AnimeInWebProvider : MainAPI() {
         }.getOrNull()
     }
 
-    private suspend fun MovieItem.toSearchResponse(): SearchResponse {
+    private fun MovieItem.toSearchResponse(): SearchResponse {
         val url = "$mainUrl/anime/$id"
-        val poster = posterFor(title, image_poster)
+        val poster = fixPosterUrl(image_poster)
         val type = tvTypeOf(this.type)
         val titleValue = title?.takeIf { it.isNotBlank() } ?: "Unknown"
         return when (type) {
@@ -219,7 +186,10 @@ class AnimeInWebProvider : MainAPI() {
         "home:random" to "Acak"
     )
 
-    override suspend fun getMainPage(page: Int, request: com.lagradost.cloudstream3.MainPageRequest): com.lagradost.cloudstream3.HomePageResponse {
+    override suspend fun getMainPage(
+        page: Int,
+        request: com.lagradost.cloudstream3.MainPageRequest
+    ): com.lagradost.cloudstream3.HomePageResponse {
         DonationManager.checkAndShow()
         mainUrl = FirebaseDomainHelper.getDomain("animeinweb") ?: mainUrl
         return when {
@@ -236,7 +206,9 @@ class AnimeInWebProvider : MainAPI() {
             request.data.startsWith("home:") -> {
                 if (page > 1) return newHomePageResponse(request, emptyList(), false)
                 val key = request.data.removePrefix("home:")
-                val data = fetchJson<HomeEnvelope>("${apiUrl("/home/data")}?day=${todayIndonesianDay()}&limit=16").data
+                val data = fetchJson<HomeEnvelope>(
+                    "${apiUrl("/home/data")}?day=${todayIndonesianDay()}&limit=16"
+                ).data
                 val list = when (key) {
                     "new" -> data.new
                     "hot" -> data.hot
@@ -255,7 +227,9 @@ class AnimeInWebProvider : MainAPI() {
         page: Int,
         request: com.lagradost.cloudstream3.MainPageRequest
     ): com.lagradost.cloudstream3.HomePageResponse {
-        val res = fetchJson<ExploreEnvelope>("${apiUrl("/explore/movie")}?page=${page - 1}&sort=views&keyword=")
+        val res = fetchJson<ExploreEnvelope>(
+            "${apiUrl("/explore/movie")}?page=${page - 1}&sort=views&keyword="
+        )
         val items = res.data.movie.map { it.toSearchResponse() }
         return newHomePageResponse(request, items, items.size >= EXPLORE_PAGE_SIZE)
     }
@@ -265,7 +239,9 @@ class AnimeInWebProvider : MainAPI() {
         mainUrl = FirebaseDomainHelper.getDomain("animeinweb") ?: mainUrl
         val encoded = URLEncoder.encode(query, "UTF-8")
         // cloudstream search pages start at 1, the API at 0
-        val res = fetchJson<ExploreEnvelope>("${apiUrl("/explore/movie")}?page=${page - 1}&sort=&keyword=$encoded")
+        val res = fetchJson<ExploreEnvelope>(
+            "${apiUrl("/explore/movie")}?page=${page - 1}&sort=&keyword=$encoded"
+        )
         val items = res.data.movie.map { it.toSearchResponse() }
         return newSearchResponseList(items, items.size >= EXPLORE_PAGE_SIZE)
     }
@@ -295,7 +271,7 @@ class AnimeInWebProvider : MainAPI() {
                 this.tags = movie.genre?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() }
                 this.year = movie.year?.toIntOrNull()
                 this.showStatus = showStatusOf(movie.status)
-                addPoster(posterFor(movie.title, movie.image_poster), posterHeaders)
+                addPoster(fixPosterUrl(movie.image_poster), posterHeaders)
             }
         } else {
             newAnimeLoadResponse(title, url, tvType) {
@@ -304,7 +280,7 @@ class AnimeInWebProvider : MainAPI() {
                 this.year = movie.year?.toIntOrNull()
                 this.showStatus = showStatusOf(movie.status)
                 this.synonyms = movie.synonyms?.split(";")?.map { it.trim() }?.filter { it.isNotEmpty() }
-                addPoster(posterFor(movie.title, movie.image_poster), posterHeaders)
+                addPoster(fixPosterUrl(movie.image_poster), posterHeaders)
                 addEpisodes(DubStatus.Subbed, episodes)
             }
         }
@@ -317,6 +293,16 @@ class AnimeInWebProvider : MainAPI() {
         if (first.size < EPISODES_PER_PAGE) return first
         val all = mutableListOf<EpisodeItem>()
         all.addAll(first)
+        if (!AnimeInWebSettings.parallelEpisodes()) {
+            var page = 1
+            while (page <= MAX_EPISODE_PAGES) {
+                val batch = runCatching { episodePage(id, page) }.getOrDefault(emptyList())
+                all.addAll(batch)
+                if (batch.size < EPISODES_PER_PAGE) break
+                page++
+            }
+            return all
+        }
         coroutineScope {
             var start = 1
             while (start <= MAX_EPISODE_PAGES) {
@@ -351,32 +337,40 @@ class AnimeInWebProvider : MainAPI() {
         val stream = fetchJson<StreamEnvelope>("${apiUrl("/episode/streamnew")}/$epId").data
         var found = false
 
-        for (server in stream.server) {
-            val link = server.link?.takeIf { it.isNotBlank() } ?: continue
-            when (server.type) {
-                "direct" -> {
-                    val label = server.name?.takeIf { it.isNotBlank() } ?: "RAPSODI"
-                    callback.invoke(
-                        newExtractorLink(
-                            source = name,
-                            name = label,
-                            url = link,
-                            type = ExtractorLinkType.VIDEO
-                        ) {
-                            this.quality = qualityValue(server.quality)
-                            this.referer = "$mainUrl/"
-                        }
-                    )
-                    found = true
+        val direct = stream.server.filter { it.type == "direct" && !it.link.isNullOrBlank() }
+        val ordered = if (AnimeInWebSettings.bestQualityFirst()) {
+            direct.sortedByDescending { qualityValue(it.quality) }
+        } else {
+            direct
+        }
+        for (server in ordered) {
+            val link = server.link ?: continue
+            val label = server.name?.takeIf { it.isNotBlank() } ?: "RAPSODI"
+            callback.invoke(
+                newExtractorLink(
+                    source = name,
+                    name = label,
+                    url = link,
+                    type = ExtractorLinkType.VIDEO
+                ) {
+                    this.quality = qualityValue(server.quality)
+                    this.referer = "$mainUrl/"
                 }
-                else -> {
-                    // the site's own player only streams "direct" servers; the
-                    // remaining "semi" hosts are legacy entries, most long dead
-                    val host = runCatching { URI(link).host ?: "" }.getOrDefault("")
-                    if (host == "www.blogger.com" || host == "gdplayer.to") {
-                        try {
-                            if (loadExtractor(link, "$mainUrl/", subtitleCallback, callback)) found = true
-                        } catch (_: Exception) {}
+            )
+            found = true
+        }
+
+        if (AnimeInWebSettings.showAllServers()) {
+            for (server in stream.server) {
+                if (server.type == "direct") continue
+                val link = server.link?.takeIf { it.isNotBlank() } ?: continue
+                // the site's own player only streams "direct" servers; the
+                // remaining "semi" hosts are legacy entries, most long dead
+                val host = runCatching { URI(link).host ?: "" }.getOrDefault("")
+                if (host == "www.blogger.com" || host == "gdplayer.to") {
+                    try {
+                        if (loadExtractor(link, "$mainUrl/", subtitleCallback, callback)) found = true
+                    } catch (_: Exception) {
                     }
                 }
             }
@@ -388,10 +382,6 @@ class AnimeInWebProvider : MainAPI() {
     companion object {
         private const val USER_AGENT =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-        private const val IMG_USER_AGENT = "okhttp/4.12.0"
-        private const val KITSU_API_URL = "https://kitsu.app/api/edge"
-        private const val POSTER_CONCURRENCY = 8
-        private val TITLE_TOKEN_SEPARATOR = Regex("[^a-z0-9]+")
         private const val EXPLORE_PAGE_SIZE = 60
         private const val EPISODES_PER_PAGE = 30
         private const val PAGE_BATCH = 6
@@ -440,7 +430,7 @@ class AnimeInWebProvider : MainAPI() {
         @JsonIgnoreProperties(ignoreUnknown = true)
         data class HomeData(
             val hot: List<MovieItem> = emptyList(),
-            val `new`: List<MovieItem> = emptyList(),
+            val new: List<MovieItem> = emptyList(),
             val popular: List<MovieItem> = emptyList(),
             val waiting: List<MovieItem> = emptyList(),
             val random: List<MovieItem> = emptyList(),
@@ -483,25 +473,5 @@ class AnimeInWebProvider : MainAPI() {
 
         @JsonIgnoreProperties(ignoreUnknown = true)
         data class StreamEnvelope(val data: StreamData = StreamData())
-
-        @JsonIgnoreProperties(ignoreUnknown = true)
-        data class KitsuPosterImage(
-            val small: String? = null,
-            val medium: String? = null,
-            val large: String? = null
-        )
-
-        @JsonIgnoreProperties(ignoreUnknown = true)
-        data class KitsuAttributes(
-            val canonicalTitle: String? = null,
-            val titles: Map<String, String> = emptyMap(),
-            val posterImage: KitsuPosterImage = KitsuPosterImage()
-        )
-
-        @JsonIgnoreProperties(ignoreUnknown = true)
-        data class KitsuItem(val attributes: KitsuAttributes = KitsuAttributes())
-
-        @JsonIgnoreProperties(ignoreUnknown = true)
-        data class KitsuEnvelope(val data: List<KitsuItem> = emptyList())
     }
 }
