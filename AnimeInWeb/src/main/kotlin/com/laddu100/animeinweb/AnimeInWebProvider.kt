@@ -160,8 +160,7 @@ class AnimeInWebProvider : MainAPI() {
         }
     }
 
-    // the explore API has no newest-first sort, so Terbaru uses the
-    // home/data "new" list, which is what the site itself shows there
+    // the explore API has no newest-first sort, so Terbaru reads the home/data new list
     override val mainPage = mainPageOf(
         "home:new" to "Terbaru",
         "views" to "Populer",
@@ -180,8 +179,7 @@ class AnimeInWebProvider : MainAPI() {
         return when {
             request.data == "views" -> explorePage(page, request)
             request.data == "schedule" -> {
-                // the app's first homepage call is page 1, higher pages are
-                // row expansions and these sections have no more pages
+                // page 1 only, higher pages are row expansions
                 if (page > 1) return newHomePageResponse(request, emptyList(), false)
                 val day = todayIndonesianDay()
                 val items = coroutineScope {
@@ -280,8 +278,7 @@ class AnimeInWebProvider : MainAPI() {
         }
     }
 
-    // the API serves 30 episodes per page, newest first, with no page-size
-    // override, so full lists need pages walked in parallel batches
+    // the API serves 30 episodes per page, so full lists need parallel batches
     private suspend fun fetchEpisodePages(id: String): List<EpisodeItem> {
         val first = episodePage(id, 0)
         if (first.size < EPISODES_PER_PAGE) return first
@@ -358,13 +355,13 @@ class AnimeInWebProvider : MainAPI() {
             for (server in stream.server) {
                 if (server.type == "direct") continue
                 val link = server.link?.takeIf { it.isNotBlank() } ?: continue
-                // the site's own player only streams "direct" servers; the
-                // remaining "semi" hosts are legacy entries, most long dead
+                // the site's player only streams direct servers, the rest are legacy
                 val host = runCatching { URI(link).host ?: "" }.getOrDefault("")
                 if (host == "www.blogger.com" || host == "gdplayer.to") {
                     try {
                         if (loadExtractor(link, "$mainUrl/", subtitleCallback, callback)) found = true
-                    } catch (_: Exception) {
+                    } catch (e: Exception) {
+                        android.util.Log.d("AnimeInWeb", "embed extraction failed: ${e.message}")
                     }
                 }
             }

@@ -26,6 +26,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import android.util.Log
 import com.lagradost.cloudstream3.MainActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -356,6 +357,11 @@ object AnimeInWebSettings {
         }
 
         render()
+        if (AnimeInWebAuth.isLoggedIn()) {
+            CoroutineScope(Dispatchers.Main).launch {
+                if (!AnimeInWebAuth.validateSession() && dlg.isShowing) render()
+            }
+        }
         dlg.setContentView(root)
         dlg.window?.setLayout(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
@@ -493,7 +499,8 @@ object AnimeInWebSettings {
                             refresh()
                             try {
                                 MainActivity.reloadHomeEvent.invoke(true)
-                            } catch (_: Throwable) {
+                            } catch (e: Exception) {
+                                Log.d("AnimeInWeb", "home reload failed: ${e.message}")
                             }
                         }
                     }
@@ -510,15 +517,21 @@ object AnimeInWebSettings {
                 AnimeInWebLoginWeb.show(ctx) { ok ->
                     if (ok) {
                         CoroutineScope(Dispatchers.Main).launch {
-                            AnimeInWebAuth.loadProfile()
-                            withContext(Dispatchers.Main) {
-                                Toast.makeText(ctx, "Logged in with Google", Toast.LENGTH_SHORT).show()
+                            val valid = AnimeInWebAuth.validateSession()
+                            if (!valid) {
+                                Toast.makeText(ctx, "Session expired, please login again", Toast.LENGTH_LONG).show()
                                 dlg.dismiss()
                                 refresh()
-                                try {
-                                    MainActivity.reloadHomeEvent.invoke(true)
-                                } catch (_: Throwable) {
-                                }
+                                return@launch
+                            }
+                            runCatching { AnimeInWebAuth.loadProfile() }
+                            Toast.makeText(ctx, "Logged in with Google", Toast.LENGTH_SHORT).show()
+                            dlg.dismiss()
+                            refresh()
+                            try {
+                                MainActivity.reloadHomeEvent.invoke(true)
+                            } catch (e: Exception) {
+                                Log.d("AnimeInWeb", "home reload failed: ${e.message}")
                             }
                         }
                     } else {
@@ -536,7 +549,8 @@ object AnimeInWebSettings {
                     refresh()
                     try {
                         MainActivity.reloadHomeEvent.invoke(true)
-                    } catch (_: Throwable) {
+                    } catch (e: Exception) {
+                        Log.d("AnimeInWeb", "home reload failed: ${e.message}")
                     }
                 }
             })
@@ -562,7 +576,7 @@ object AnimeInWebSettings {
                 CoroutineScope(Dispatchers.Main).launch {
                     try {
                         AnimeInWebAuth.login(id, pass)
-                        AnimeInWebAuth.loadProfile()
+                        runCatching { AnimeInWebAuth.loadProfile() }
                         withContext(Dispatchers.Main) {
                             Toast.makeText(ctx, "Logged in", Toast.LENGTH_SHORT).show()
                             dlg.dismiss()
@@ -586,7 +600,7 @@ object AnimeInWebSettings {
                 "Verify the email before the first login"
             ))
             val email = inputField(ctx, "Email")
-            val username = inputField(ctx, "Username")
+            val username = inputField(ctx, "Username (letters)")
             val password = inputField(ctx, "Password", password = true)
             body.addView(email)
             body.addView(username)

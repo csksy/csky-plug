@@ -4,10 +4,12 @@ import android.app.Activity
 import android.app.Dialog
 import android.content.Context
 import android.content.ContextWrapper
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.os.Handler
 import android.os.Looper
 import android.os.Message
+import android.util.Log
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -36,6 +38,8 @@ object AnimeInWebLoginWeb {
         val refresh_expires_at: Long = 0,
         val renew_at: Long = 0
     )
+
+    private val handler = Handler(Looper.getMainLooper())
 
     private fun activityOf(context: Context): Activity? {
         var ctx = context
@@ -68,8 +72,36 @@ object AnimeInWebLoginWeb {
             )
             AnimeInWebAuth.storeRaw(stored)
             true
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.d("AnimeInWeb", "session parse failed: ${e.message}")
             false
+        }
+    }
+
+    private fun clearStoredSession(view: WebView) {
+        view.evaluateJavascript(
+            "try{localStorage.removeItem('auth_session_v2');" +
+                "localStorage.removeItem('auth_pref_v1');}catch(e){}", null
+        )
+    }
+
+    fun clearSiteStorage(context: Context) {
+        handler.post {
+            try {
+                val activity = com.lagradost.cloudstream3.CommonActivity.activity
+                val view = WebView(activity ?: context)
+                view.settings.javaScriptEnabled = true
+                view.settings.domStorageEnabled = true
+                view.webViewClient = object : WebViewClient() {
+                    override fun onPageFinished(view: WebView, url: String?) {
+                        clearStoredSession(view)
+                        view.postDelayed({ view.destroy() }, 400L)
+                    }
+                }
+                view.loadUrl("https://animeinweb.com/login")
+            } catch (e: Exception) {
+                Log.d("AnimeInWeb", "storage clear failed: ${e.message}")
+            }
         }
     }
 
@@ -81,7 +113,8 @@ object AnimeInWebLoginWeb {
         activity.runOnUiThread {
             try {
                 open(activity, onComplete)
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                Log.d("AnimeInWeb", "login window failed: ${e.message}")
                 onComplete(false)
             }
         }
@@ -152,6 +185,7 @@ object AnimeInWebLoginWeb {
                     settings.domStorageEnabled = true
                     settings.setSupportMultipleWindows(true)
                     settings.javaScriptCanOpenWindowsAutomatically = true
+                    CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                     webViewClient = WebViewClient()
                     webChromeClient = object : WebChromeClient() {
                         override fun onCloseWindow(window: WebView) {
@@ -180,7 +214,6 @@ object AnimeInWebLoginWeb {
             }
         }
 
-        val handler = Handler(Looper.getMainLooper())
         val poll = object : Runnable {
             override fun run() {
                 if (done[0]) return
@@ -188,11 +221,12 @@ object AnimeInWebLoginWeb {
                     "(function(){try{return localStorage.getItem('auth_session_v2')}catch(e){return null}})()"
                 ) { value ->
                     if (done[0]) return@evaluateJavascript
-                    val json = value
-                        ?.removeSurrounding("\"")
-                        ?.replace("\\\"", "\"")
-                        ?.replace("\\\\", "\\")
-                        ?.trim()
+                    val json = try {
+                        parseJson<String>(value)
+                    } catch (e: Exception) {
+                        Log.d("AnimeInWeb", "session response unreadable: ${e.message}")
+                        null
+                    }?.trim()
                     if (!json.isNullOrEmpty() && json.startsWith("{") && json.contains("access_token")) {
                         done[0] = true
                         val ok = saveSession(json)
@@ -210,8 +244,19 @@ object AnimeInWebLoginWeb {
                 return false
             }
 
+            override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
+                clearStoredSession(view)
+            }
+
             override fun onPageFinished(view: WebView, url: String?) {
                 super.onPageFinished(view, url)
+                if (url != null && url.startsWith("https://animeinweb.com") &&
+                    !url.contains("/login") && !url.contains("/cdn-cgi/")
+                ) {
+                    clearStoredSession(view)
+                    view.loadUrl("https://animeinweb.com/login")
+                    return
+                }
                 handler.removeCallbacks(poll)
                 handler.postDelayed(poll, 700L)
             }

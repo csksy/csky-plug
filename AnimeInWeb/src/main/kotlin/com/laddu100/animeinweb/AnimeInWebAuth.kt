@@ -2,10 +2,12 @@ package com.laddu100.animeinweb
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.util.Log
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.lagradost.cloudstream3.app
 import com.lagradost.cloudstream3.utils.AppUtils.parseJson
 import com.lagradost.cloudstream3.utils.AppUtils.toJson
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -94,7 +96,11 @@ object AnimeInWebAuth {
     @Volatile
     private var prefs: SharedPreferences? = null
 
+    @Volatile
+    private var appContext: Context? = null
+
     fun init(context: Context) {
+        appContext = context.applicationContext
         if (prefs == null) {
             prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         }
@@ -105,7 +111,8 @@ object AnimeInWebAuth {
 
     fun session(): AnimeInWebSession? = try {
         store().getString(KEY_SESSION, null)?.let { parseJson<AnimeInWebSession>(it) }
-    } catch (_: Exception) {
+    } catch (e: Exception) {
+        Log.d("AnimeInWeb", "stored session unreadable: ${e.message}")
         null
     }
 
@@ -138,7 +145,8 @@ object AnimeInWebAuth {
             val username = envelope.data?.user?.username ?: return null
             save(current.copy(username = username))
             username
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.d("AnimeInWeb", "profile fetch failed: ${e.message}")
             null
         }
     }
@@ -221,37 +229,6 @@ object AnimeInWebAuth {
         return envelope.data?.message ?: envelope.message ?: "Registration submitted."
     }
 
-    suspend fun google(idToken: String): Boolean {
-        val envelope = post(
-            "/auth/google",
-            mapOf("id_token" to idToken, "device_name" to DEVICE_NAME)
-        )
-        val data = envelope.data
-        if (envelope.status != 200 || envelope.error || data == null) {
-            throw Exception(envelope.message ?: data?.message ?: "Google login failed.")
-        }
-        if (data.registration_required == true) return false
-        save(sessionFrom(data))
-        return true
-    }
-
-    suspend fun completeGoogle(idToken: String, username: String, pokemon: String) {
-        val envelope = post(
-            "/auth/token",
-            mapOf(
-                "id_token" to idToken,
-                "username" to username.trim(),
-                "pokemon" to pokemon,
-                "device_name" to DEVICE_NAME
-            )
-        )
-        val data = envelope.data
-        if (envelope.status != 200 || envelope.error || data == null) {
-            throw Exception(envelope.message ?: data?.message ?: "Google registration failed.")
-        }
-        save(sessionFrom(data))
-    }
-
     suspend fun refresh(): AnimeInWebSession {
         val current = session() ?: throw AnimeInWebLoginRequired()
         if (!current.valid) {
@@ -300,10 +277,14 @@ object AnimeInWebAuth {
                     headers = baseHeaders() + ("Authorization" to "Bearer ${current.accessToken}"),
                     timeout = 10_000L
                 )
-            } catch (_: Exception) {
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.d("AnimeInWeb", "logout request failed: ${e.message}")
             }
         }
         clear()
+        appContext?.let { AnimeInWebLoginWeb.clearSiteStorage(it) }
     }
 
     private suspend fun validSession(): AnimeInWebSession {
@@ -317,7 +298,27 @@ object AnimeInWebAuth {
         return baseHeaders() + ("Authorization" to "Bearer ${session.accessToken}")
     }
 
-    suspend fun ensureSession(): AnimeInWebSession = validSession()
+    suspend fun validateSession(): Boolean {
+        val current = session() ?: return false
+        return try {
+            val response = app.get(
+                "$MAIN_URL/api/proxy/3/2/user/profile/data",
+                headers = baseHeaders() + ("Authorization" to "Bearer ${current.accessToken}"),
+                timeout = 10_000L
+            )
+            if (response.isSuccessful) {
+                true
+            } else {
+                if (response.code == 401) clear()
+                false
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.d("AnimeInWeb", "session check failed: ${e.message}")
+            false
+        }
+    }
 
     suspend fun retryAfterAuthFailure(): Map<String, String> {
         val refreshed = refresh()

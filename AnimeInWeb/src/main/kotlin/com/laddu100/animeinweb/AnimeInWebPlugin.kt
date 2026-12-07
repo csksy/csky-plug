@@ -12,7 +12,8 @@ class AnimeInWebPlugin : Plugin() {
         openSettings = { ctx ->
             try {
                 AnimeInWebSettings.show(ctx)
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                android.util.Log.d("AnimeInWeb", "settings failed to open: ${e.message}")
             }
         }
     }

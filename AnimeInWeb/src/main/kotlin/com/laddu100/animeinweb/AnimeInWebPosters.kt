@@ -2,6 +2,7 @@ package com.laddu100.animeinweb
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.util.Log
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.lagradost.cloudstream3.app
 import com.lagradost.cloudstream3.utils.AppUtils.parseJson
@@ -41,7 +42,8 @@ object AnimeInWebPosters {
         val loaded = try {
             store()?.getString(KEY_MAP, null)?.let { parseJson<Map<String, String>>(it) }
                 ?.toMutableMap() ?: mutableMapOf()
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.d("AnimeInWeb", "poster cache unreadable: ${e.message}")
             mutableMapOf()
         }
         diskCache = loaded
@@ -55,12 +57,12 @@ object AnimeInWebPosters {
             current[key] = url
             diskCache = current
             store()?.edit()?.putString(KEY_MAP, current.toJson())?.apply()
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.d("AnimeInWeb", "poster cache write failed: ${e.message}")
         }
     }
 
-    // the app image loader drops the plugin's poster headers, and the site's
-    // image hosts answer 403 without a referer, so posters come from kitsu
+    // the app image loader drops plugin headers, so posters come from kitsu
     suspend fun forTitle(title: String?, siteUrl: String?): String? {
         val fallback = fixUrl(siteUrl)
         val key = title?.trim()?.lowercase()?.takeIf { it.isNotEmpty() } ?: return fallback
@@ -71,7 +73,8 @@ object AnimeInWebPosters {
         }
         val found = try {
             semaphore.withPermit { kitsuPoster(key) ?: aniListPoster(key) }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.d("AnimeInWeb", "poster lookup failed: ${e.message}")
             null
         }
         if (found != null) {
