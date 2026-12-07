@@ -46,16 +46,6 @@ class AnimeInWebProvider : MainAPI() {
     override val hasDownloadSupport = true
     override val supportedTypes = setOf(TvType.Anime, TvType.AnimeMovie, TvType.OVA, TvType.TvSeries)
 
-    private val imgHost = "https://xyz-api.animein.net"
-
-    // the image hosts whitelist requests that carry a site referer, the
-    // app's image loader sends these alongside every poster request
-    private val posterHeaders: Map<String, String>
-        get() = mapOf(
-            "User-Agent" to USER_AGENT,
-            "Referer" to "$mainUrl/"
-        )
-
     private data class CachedBody(val text: String, val at: Long, val ttl: Long)
 
     private val responseCache = ConcurrentHashMap<String, CachedBody>()
@@ -86,11 +76,6 @@ class AnimeInWebProvider : MainAPI() {
             val cutoff = System.currentTimeMillis() - 5 * 60_000L
             responseCache.entries.removeIf { it.value.at < cutoff }
         }
-    }
-
-    private fun fixPosterUrl(url: String?): String? {
-        val value = url?.takeIf { it.isNotBlank() } ?: return null
-        return if (value.startsWith("http")) value else "$imgHost$value"
     }
 
     private fun apiUrl(path: String): String = "$mainUrl/api/proxy/3/2$path"
@@ -160,17 +145,17 @@ class AnimeInWebProvider : MainAPI() {
         }.getOrNull()
     }
 
-    private fun MovieItem.toSearchResponse(): SearchResponse {
+    private suspend fun MovieItem.toSearchResponse(): SearchResponse {
         val url = "$mainUrl/anime/$id"
-        val poster = fixPosterUrl(image_poster)
+        val poster = AnimeInWebPosters.forTitle(title, image_poster)
         val type = tvTypeOf(this.type)
         val titleValue = title?.takeIf { it.isNotBlank() } ?: "Unknown"
         return when (type) {
             TvType.TvSeries -> newTvSeriesSearchResponse(titleValue, url, TvType.TvSeries) {
-                addPoster(poster, posterHeaders)
+                addPoster(poster)
             }
             else -> newAnimeSearchResponse(titleValue, url, type) {
-                addPoster(poster, posterHeaders)
+                addPoster(poster)
             }
         }
     }
@@ -199,8 +184,10 @@ class AnimeInWebProvider : MainAPI() {
                 // row expansions and these sections have no more pages
                 if (page > 1) return newHomePageResponse(request, emptyList(), false)
                 val day = todayIndonesianDay()
-                val items = fetchJson<ScheduleEnvelope>("${apiUrl("/schedule/data")}?day=$day")
-                    .data.movie.map { it.toSearchResponse() }
+                val items = coroutineScope {
+                    fetchJson<ScheduleEnvelope>("${apiUrl("/schedule/data")}?day=$day")
+                        .data.movie.map { async { it.toSearchResponse() } }.awaitAll()
+                }
                 newHomePageResponse(request, items, false)
             }
             request.data.startsWith("home:") -> {
@@ -216,7 +203,10 @@ class AnimeInWebProvider : MainAPI() {
                     "random" -> data.random
                     else -> emptyList()
                 }
-                newHomePageResponse(request, list.map { it.toSearchResponse() }, false)
+                val items = coroutineScope {
+                    list.map { async { it.toSearchResponse() } }.awaitAll()
+                }
+                newHomePageResponse(request, items, false)
             }
             else -> explorePage(page, request)
         }
@@ -230,7 +220,9 @@ class AnimeInWebProvider : MainAPI() {
         val res = fetchJson<ExploreEnvelope>(
             "${apiUrl("/explore/movie")}?page=${page - 1}&sort=views&keyword="
         )
-        val items = res.data.movie.map { it.toSearchResponse() }
+        val items = coroutineScope {
+            res.data.movie.map { async { it.toSearchResponse() } }.awaitAll()
+        }
         return newHomePageResponse(request, items, items.size >= EXPLORE_PAGE_SIZE)
     }
 
@@ -242,7 +234,9 @@ class AnimeInWebProvider : MainAPI() {
         val res = fetchJson<ExploreEnvelope>(
             "${apiUrl("/explore/movie")}?page=${page - 1}&sort=&keyword=$encoded"
         )
-        val items = res.data.movie.map { it.toSearchResponse() }
+        val items = coroutineScope {
+            res.data.movie.map { async { it.toSearchResponse() } }.awaitAll()
+        }
         return newSearchResponseList(items, items.size >= EXPLORE_PAGE_SIZE)
     }
 
@@ -271,7 +265,7 @@ class AnimeInWebProvider : MainAPI() {
                 this.tags = movie.genre?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() }
                 this.year = movie.year?.toIntOrNull()
                 this.showStatus = showStatusOf(movie.status)
-                addPoster(fixPosterUrl(movie.image_poster), posterHeaders)
+                addPoster(AnimeInWebPosters.forTitle(movie.title, movie.image_poster))
             }
         } else {
             newAnimeLoadResponse(title, url, tvType) {
@@ -280,7 +274,7 @@ class AnimeInWebProvider : MainAPI() {
                 this.year = movie.year?.toIntOrNull()
                 this.showStatus = showStatusOf(movie.status)
                 this.synonyms = movie.synonyms?.split(";")?.map { it.trim() }?.filter { it.isNotEmpty() }
-                addPoster(fixPosterUrl(movie.image_poster), posterHeaders)
+                addPoster(AnimeInWebPosters.forTitle(movie.title, movie.image_poster))
                 addEpisodes(DubStatus.Subbed, episodes)
             }
         }
@@ -380,8 +374,6 @@ class AnimeInWebProvider : MainAPI() {
     }
 
     companion object {
-        private const val USER_AGENT =
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
         private const val EXPLORE_PAGE_SIZE = 60
         private const val EPISODES_PER_PAGE = 30
         private const val PAGE_BATCH = 6

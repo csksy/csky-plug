@@ -1,10 +1,10 @@
 package com.laddu100.animeinweb
 
+import android.app.Activity
 import android.app.Dialog
 import android.content.Context
-import android.content.Intent
+import android.content.ContextWrapper
 import android.content.SharedPreferences
-import android.content.res.ColorStateList
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
@@ -21,14 +21,11 @@ import android.view.Window
 import android.view.animation.DecelerateInterpolator
 import android.view.animation.OvershootInterpolator
 import android.widget.Button
-import android.widget.CompoundButton
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
-import androidx.appcompat.app.AlertDialog
-import androidx.appcompat.widget.SwitchCompat
 import com.lagradost.cloudstream3.MainActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -61,6 +58,7 @@ object AnimeInWebSettings {
     fun init(context: Context) {
         if (appContext == null) appContext = context.applicationContext
         AnimeInWebAuth.init(context)
+        AnimeInWebPosters.init(context)
     }
 
     private fun prefs(): SharedPreferences? =
@@ -83,16 +81,12 @@ object AnimeInWebSettings {
         if (strokeDp > 0) setStroke(dp(ctx, strokeDp), strokeColor)
     }
 
-    private fun themedSwitch(ctx: Context): SwitchCompat = SwitchCompat(ctx).apply {
-        trackTintList = ColorStateList(
-            arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
-            intArrayOf(GREEN, 0xFF3A3A3C.toInt())
-        )
-        thumbTintList = ColorStateList(
-            arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
-            intArrayOf(0xFFFFFFFF.toInt(), 0xFFD1D1D6.toInt())
-        )
-    }
+    private fun accentBackground(ctx: Context, radiusDp: Int = 14): GradientDrawable =
+        GradientDrawable().apply {
+            orientation = GradientDrawable.Orientation.LEFT_RIGHT
+            colors = intArrayOf(ACCENT_HI, ACCENT_DEEP)
+            cornerRadius = dp(ctx, radiusDp).toFloat()
+        }
 
     private fun stagger(v: View, i: Int, base: Long = 60L) {
         v.alpha = 0f
@@ -197,7 +191,7 @@ object AnimeInWebSettings {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(ctx, 12) }
+            )
         }
         val bar = View(ctx).apply {
             background = shape(ACCENT, 2, ctx)
@@ -244,45 +238,6 @@ object AnimeInWebSettings {
             }
         }
 
-    private fun toggleRow(
-        ctx: Context,
-        label: String,
-        desc: String?,
-        initial: Boolean,
-        onChange: (Boolean) -> Unit
-    ): Pair<LinearLayout, SwitchCompat> {
-        val row = LinearLayout(ctx).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            background = shape(SURFACE, 16, ctx, 1, BORDER)
-            setPadding(dp(ctx, 16), dp(ctx, 15), dp(ctx, 16), dp(ctx, 15))
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(ctx, 8) }
-        }
-        val col = LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        }
-        col.addView(TextView(ctx).apply {
-            text = label; setTextColor(TEXT); textSize = 14f
-            setTypeface(typeface, Typeface.BOLD)
-        })
-        if (!desc.isNullOrBlank()) {
-            col.addView(TextView(ctx).apply {
-                text = desc; setTextColor(SUBTEXT); textSize = 11f
-                setPadding(0, dp(ctx, 3), 0, 0)
-            })
-        }
-        row.addView(col)
-        val sw = themedSwitch(ctx)
-        sw.isChecked = initial
-        sw.setOnCheckedChangeListener { _: CompoundButton, v: Boolean -> onChange(v) }
-        row.addView(sw)
-        row.setOnClickListener { sw.toggle() }
-        return row to sw
-    }
-
     private fun inputField(ctx: Context, hint: String, password: Boolean = false): EditText =
         EditText(ctx).apply {
             this.hint = hint
@@ -312,15 +267,7 @@ object AnimeInWebSettings {
         isAllCaps = false
         setTypeface(typeface, Typeface.BOLD)
         setTextColor(if (filled) Color.WHITE else TEXT)
-        background = if (filled) {
-            GradientDrawable().apply {
-                orientation = GradientDrawable.Orientation.LEFT_RIGHT
-                colors = intArrayOf(ACCENT_HI, ACCENT_DEEP)
-                cornerRadius = dp(ctx, 14).toFloat()
-            }
-        } else {
-            shape(SURFACE_2, 14, ctx, 1, BORDER_HI)
-        }
+        background = if (filled) accentBackground(ctx) else shape(SURFACE_2, 14, ctx, 1, BORDER_HI)
         layoutParams = LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 50)
         ).apply { topMargin = dp(ctx, 6) }
@@ -331,7 +278,7 @@ object AnimeInWebSettings {
         ctx: Context,
         title: String,
         body: (LinearLayout) -> Unit
-    ) {
+    ): Dialog {
         val dlg = Dialog(ctx).apply { requestWindowFeature(Window.FEATURE_NO_TITLE) }
         val root = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
@@ -382,41 +329,14 @@ object AnimeInWebSettings {
             }
         }
         dlg.show()
-    }
-
-    private fun restartApp(ctx: Context) {
-        try {
-            val pm = ctx.packageManager
-            val intent = pm.getLaunchIntentForPackage(ctx.packageName)
-            if (intent != null) {
-                val componentName = intent.component
-                val restartIntent = Intent.makeRestartActivityTask(componentName)
-                ctx.startActivity(restartIntent)
-                Runtime.getRuntime().exit(0)
-            }
-        } catch (_: Exception) {
-        }
-    }
-
-    private fun confirmRestart(ctx: Context, message: String) {
-        AlertDialog.Builder(ctx)
-            .setTitle("Restart Required")
-            .setMessage(message)
-            .setPositiveButton("Restart") { _, _ -> restartApp(ctx) }
-            .setNegativeButton("Later") { _, _ ->
-                try {
-                    MainActivity.reloadHomeEvent.invoke(true)
-                } catch (_: Throwable) {
-                }
-            }
-            .show()
+        return dlg
     }
 
     fun show(context: Context) {
         var ctx = context
         var p: Context? = context
-        while (p is android.content.ContextWrapper) {
-            if (p is android.app.Activity) {
+        while (p is ContextWrapper) {
+            if (p is Activity) {
                 ctx = p
                 break
             }
@@ -430,6 +350,26 @@ object AnimeInWebSettings {
             setPadding(dp(ctx, 22), dp(ctx, 36), dp(ctx, 22), dp(ctx, 22))
         }
 
+        fun render() {
+            root.removeAllViews()
+            buildContent(ctx, root, refresh = { render() }, onClose = { dlg.dismiss() })
+        }
+
+        render()
+        dlg.setContentView(root)
+        dlg.window?.setLayout(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+        )
+        dlg.window?.setBackgroundDrawable(shape(BG, 0, ctx))
+        dlg.show()
+    }
+
+    private fun buildContent(
+        ctx: Context,
+        root: LinearLayout,
+        refresh: () -> Unit,
+        onClose: () -> Unit
+    ) {
         val hero = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             background = GradientDrawable().apply {
@@ -482,17 +422,12 @@ object AnimeInWebSettings {
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ).apply { topMargin = dp(ctx, 22); bottomMargin = dp(ctx, 6) })
 
-        val accountRow = homeRow(ctx, "Account", "Google or username login") { openAccount(ctx) }
+        val accountRow = homeRow(
+            ctx,
+            "Account",
+            if (loggedIn) "Signed in as ${AnimeInWebAuth.username() ?: "user"}" else "Google or mail login"
+        ) { openAccount(ctx, refresh) }
         root.addView(accountRow)
-
-        val perfRow = homeRow(ctx, "Performance", "Loading speed and cache") { openPerformance(ctx) }
-        root.addView(perfRow)
-
-        val playRow = homeRow(ctx, "Playback", "Quality and server order") { openPlayback(ctx) }
-        root.addView(playRow)
-
-        val aboutRow = homeRow(ctx, "About", "Plugin and site info") { openAbout(ctx) }
-        root.addView(aboutRow)
 
         root.addView(View(ctx), LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
@@ -510,7 +445,7 @@ object AnimeInWebSettings {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 52)
             ).apply { topMargin = dp(ctx, 24) }
-            setOnClickListener { dlg.dismiss() }
+            setOnClickListener { onClose() }
         }
         root.addView(close)
 
@@ -518,33 +453,21 @@ object AnimeInWebSettings {
         hero.scaleX = 0.94f; hero.scaleY = 0.94f
         section.alpha = 0f; section.translationX = 70f
         accountRow.alpha = 0f; accountRow.translationX = 70f
-        perfRow.alpha = 0f; perfRow.translationX = 70f
-        playRow.alpha = 0f; playRow.translationX = 70f
-        aboutRow.alpha = 0f; aboutRow.translationX = 70f
         close.alpha = 0f
 
-        dlg.setContentView(root)
-        dlg.window?.setLayout(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
-        )
-        dlg.window?.setBackgroundDrawable(shape(BG, 0, ctx))
-
-        dlg.setOnShowListener {
+        hero.post {
             hero.animate().alpha(1f).translationY(0f).scaleX(1f).scaleY(1f)
                 .setDuration(460).setInterpolator(DecelerateInterpolator()).start()
             slideIn(section, 0)
             slideIn(accountRow, 1)
-            slideIn(perfRow, 2)
-            slideIn(playRow, 3)
-            slideIn(aboutRow, 4)
             close.animate().alpha(1f).setStartDelay(320).setDuration(350)
                 .setInterpolator(DecelerateInterpolator()).start()
         }
-        dlg.show()
     }
 
-    private fun openAccount(ctx: Context) {
-        subWindow(ctx, "ACCOUNT") { body ->
+    private fun openAccount(ctx: Context, refresh: () -> Unit) {
+        lateinit var dlg: Dialog
+        dlg = subWindow(ctx, "ACCOUNT") { body ->
             if (AnimeInWebAuth.isLoggedIn()) {
                 body.addView(labelBlock(
                     ctx,
@@ -564,10 +487,14 @@ object AnimeInWebSettings {
                 body.addView(actionButton(ctx, "LOGOUT", filled = false) {
                     CoroutineScope(Dispatchers.Main).launch {
                         AnimeInWebAuth.logout()
-                        Toast.makeText(ctx, "Logged out", Toast.LENGTH_SHORT).show()
-                        try {
-                            MainActivity.reloadHomeEvent.invoke(true)
-                        } catch (_: Throwable) {
+                        withContext(Dispatchers.Main) {
+                            Toast.makeText(ctx, "Logged out", Toast.LENGTH_SHORT).show()
+                            dlg.dismiss()
+                            refresh()
+                            try {
+                                MainActivity.reloadHomeEvent.invoke(true)
+                            } catch (_: Throwable) {
+                            }
                         }
                     }
                 })
@@ -577,37 +504,51 @@ object AnimeInWebSettings {
             body.addView(labelBlock(
                 ctx,
                 "Watch with your account",
-                "The site now asks every viewer to sign in before streaming."
+                "The site asks every viewer to sign in before streaming."
             ))
             body.addView(actionButton(ctx, "CONTINUE WITH GOOGLE") {
                 AnimeInWebLoginWeb.show(ctx) { ok ->
                     if (ok) {
                         CoroutineScope(Dispatchers.Main).launch {
                             AnimeInWebAuth.loadProfile()
-                            Toast.makeText(ctx, "Logged in with Google", Toast.LENGTH_SHORT).show()
-                            try {
-                                MainActivity.reloadHomeEvent.invoke(true)
-                            } catch (_: Throwable) {
+                            withContext(Dispatchers.Main) {
+                                Toast.makeText(ctx, "Logged in with Google", Toast.LENGTH_SHORT).show()
+                                dlg.dismiss()
+                                refresh()
+                                try {
+                                    MainActivity.reloadHomeEvent.invoke(true)
+                                } catch (_: Throwable) {
+                                }
                             }
                         }
                     } else {
                         Toast.makeText(
                             ctx,
-                            "Google login was not completed. Try username login.",
+                            "Google login was not completed. Try login with mail.",
                             Toast.LENGTH_LONG
                         ).show()
                     }
                 }
             })
-            body.addView(actionButton(ctx, "LOGIN WITH USERNAME", filled = false) { openLogin(ctx) })
+            body.addView(actionButton(ctx, "LOGIN WITH MAIL", filled = false) {
+                openLogin(ctx) {
+                    dlg.dismiss()
+                    refresh()
+                    try {
+                        MainActivity.reloadHomeEvent.invoke(true)
+                    } catch (_: Throwable) {
+                    }
+                }
+            })
             body.addView(actionButton(ctx, "CREATE ACCOUNT", filled = false) { openRegister(ctx) })
         }
     }
 
-    private fun openLogin(ctx: Context) {
-        subWindow(ctx, "LOGIN") { body ->
-            body.addView(labelBlock(ctx, "Username login", "Use your AnimeInWeb username or email"))
-            val identifier = inputField(ctx, "Username / email")
+    private fun openLogin(ctx: Context, onSuccess: () -> Unit) {
+        lateinit var dlg: Dialog
+        dlg = subWindow(ctx, "LOGIN") { body ->
+            body.addView(labelBlock(ctx, "Login with mail", "Use your email or username"))
+            val identifier = inputField(ctx, "Email or username")
             val password = inputField(ctx, "Password", password = true)
             body.addView(identifier)
             body.addView(password)
@@ -624,10 +565,8 @@ object AnimeInWebSettings {
                         AnimeInWebAuth.loadProfile()
                         withContext(Dispatchers.Main) {
                             Toast.makeText(ctx, "Logged in", Toast.LENGTH_SHORT).show()
-                            try {
-                                MainActivity.reloadHomeEvent.invoke(true)
-                            } catch (_: Throwable) {
-                            }
+                            dlg.dismiss()
+                            onSuccess()
                         }
                     } catch (e: Exception) {
                         withContext(Dispatchers.Main) {
@@ -665,15 +604,8 @@ object AnimeInWebSettings {
                     textSize = 13f
                     setTypeface(typeface, Typeface.BOLD)
                     setTextColor(if (id == pokemon) Color.WHITE else SUBTEXT)
-                    background = if (id == pokemon) {
-                        GradientDrawable().apply {
-                            orientation = GradientDrawable.Orientation.LEFT_RIGHT
-                            colors = intArrayOf(ACCENT_HI, ACCENT_DEEP)
-                            cornerRadius = dp(ctx, 12).toFloat()
-                        }
-                    } else {
-                        shape(SURFACE_2, 12, ctx, 1, BORDER_HI)
-                    }
+                    background = if (id == pokemon) accentBackground(ctx, 12)
+                    else shape(SURFACE_2, 12, ctx, 1, BORDER_HI)
                     setPadding(dp(ctx, 20), dp(ctx, 10), dp(ctx, 20), dp(ctx, 10))
                     layoutParams = LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
@@ -684,15 +616,8 @@ object AnimeInWebSettings {
                             val view = chips.getChildAt(i) as? TextView ?: continue
                             val selected = view.text.toString() == id
                             view.setTextColor(if (selected) Color.WHITE else SUBTEXT)
-                            view.background = if (selected) {
-                                GradientDrawable().apply {
-                                    orientation = GradientDrawable.Orientation.LEFT_RIGHT
-                                    colors = intArrayOf(ACCENT_HI, ACCENT_DEEP)
-                                    cornerRadius = dp(ctx, 12).toFloat()
-                                }
-                            } else {
-                                shape(SURFACE_2, 12, ctx, 1, BORDER_HI)
-                            }
+                            view.background = if (selected) accentBackground(ctx, 12)
+                            else shape(SURFACE_2, 12, ctx, 1, BORDER_HI)
                         }
                     }
                 }
@@ -721,64 +646,6 @@ object AnimeInWebSettings {
                     }
                 }
             })
-        }
-    }
-
-    private fun openPerformance(ctx: Context) {
-        subWindow(ctx, "PERFORMANCE") { body ->
-            body.addView(labelBlock(
-                ctx,
-                "Loading",
-                "These apply the next time the home page or an episode loads"
-            ))
-            body.addView(toggleRow(
-                ctx, "Parallel episode loading",
-                "Fetch episode pages in batches instead of one by one",
-                parallelEpisodes()
-            ) { v -> prefs()?.edit()?.putBoolean(KEY_PARALLEL, v)?.apply() }.first)
-            body.addView(toggleRow(
-                ctx, "Response cache",
-                "Keep catalog answers for a short while so browsing feels instant",
-                cacheEnabled()
-            ) { v -> prefs()?.edit()?.putBoolean(KEY_CACHE, v)?.apply() }.first)
-        }
-    }
-
-    private fun openPlayback(ctx: Context) {
-        subWindow(ctx, "PLAYBACK") { body ->
-            body.addView(labelBlock(
-                ctx,
-                "Streams",
-                "How the episode servers are ordered"
-            ))
-            body.addView(toggleRow(
-                ctx, "Best quality first",
-                "Sort direct links from 1080p down to 360p",
-                bestQualityFirst()
-            ) { v -> prefs()?.edit()?.putBoolean(KEY_QUALITY, v)?.apply() }.first)
-            body.addView(toggleRow(
-                ctx, "Show all servers",
-                "Include the legacy embed servers as well as the direct ones",
-                showAllServers()
-            ) { v -> prefs()?.edit()?.putBoolean(KEY_ALL_SERVERS, v)?.apply() }.first)
-        }
-    }
-
-    private fun openAbout(ctx: Context) {
-        subWindow(ctx, "ABOUT") { body ->
-            body.addView(labelBlock(
-                ctx,
-                "AnimeInWeb",
-                "Anime sub indo with multiple qualities"
-            ))
-            body.addView(labelBlock(ctx, "Site", "https://animeinweb.com"))
-            body.addView(labelBlock(ctx, "Version", "10"))
-            body.addView(labelBlock(ctx, "Author", "KSHITIJ8473"))
-            body.addView(labelBlock(
-                ctx,
-                "Login",
-                "Google and username login are handled through the site's own auth API"
-            ))
         }
     }
 }
