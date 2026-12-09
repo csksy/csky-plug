@@ -226,15 +226,13 @@ class VivariumProvider : MainAPI() {
 
         val streams = VivariumStreams.resolve(context, id, isMovie, season, episode)
             ?: return false
+        val headers = VivariumStreams.headers(streams.cookies)
 
         for (sub in streams.subtitles) {
             runCatching {
                 subtitleCallback(
                     newSubtitleFile(sub.label ?: "sub", sub.url) {
-                        this.headers = mapOf(
-                            "User-Agent" to VivariumMeta.UA,
-                            "Referer" to "${VivariumMeta.SITE}/",
-                        )
+                        this.headers = headers
                     }
                 )
             }
@@ -248,10 +246,7 @@ class VivariumProvider : MainAPI() {
                     url = s.url,
                     type = ExtractorLinkType.M3U8,
                 ) {
-                    this.headers = mapOf(
-                        "User-Agent" to VivariumMeta.UA,
-                        "Referer" to "${VivariumMeta.SITE}/",
-                    )
+                    this.headers = headers
                     this.quality = s.quality
                 }
             )

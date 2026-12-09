@@ -6,16 +6,19 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import android.webkit.ConsoleMessage
+import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
 
@@ -30,7 +33,7 @@ class VivLink(val name: String, val url: String, val quality: Int)
 
 class VivSub(val url: String, val label: String?)
 
-class VivStreamSet(val links: List<VivLink>, val subtitles: List<VivSub>)
+class VivStreamSet(val links: List<VivLink>, val subtitles: List<VivSub>, val cookies: String? = null)
 
 object VivariumStreams {
 
@@ -51,16 +54,10 @@ object VivariumStreams {
         } else {
             "${VivariumMeta.SITE}/s/$id?s=$s&e=$e&w=1"
         }
-        val osPath = if (isMovie) {
-            "/api/os?type=movie&id=$id"
-        } else {
-            "/api/os?type=tv&id=$id&s=$s&e=$e"
-        }
-
         return try {
-            withTimeoutOrNull(80_000L) {
+            withTimeoutOrNull(90_000L) {
                 withContext(Dispatchers.Main) {
-                    runInWebView(ctx, watchUrl, osPath)
+                    runInWebView(ctx, watchUrl)
                 }
             }
         } catch (e: CancellationException) {
@@ -72,21 +69,30 @@ object VivariumStreams {
     }
 
     @SuppressLint("SetJavaScriptEnabled")
-    private suspend fun runInWebView(ctx: Context, watchUrl: String, osPath: String): VivStreamSet? {
+    private suspend fun runInWebView(ctx: Context, watchUrl: String): VivStreamSet? {
         return suspendCancellableCoroutine { cont ->
             val settled = AtomicBoolean(false)
-            val scriptStarted = AtomicBoolean(false)
+            val harvested = AtomicBoolean(false)
+            val recorded = ConcurrentLinkedQueue<String>()
             var webView: WebView? = null
 
             fun finish(payload: String?) {
                 if (settled.compareAndSet(false, true)) {
+                    val cookies = try {
+                        CookieManager.getInstance().getCookie(VivariumMeta.SITE)
+                    } catch (_: Exception) {
+                        null
+                    }
                     Handler(Looper.getMainLooper()).post {
                         try {
                             webView?.destroy()
                         } catch (_: Exception) {
                         }
                     }
-                    cont.resume(parseResult(payload))
+                    kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
+                        val set = parseResult(payload, cookies, recorded.toList())
+                        cont.resume(set)
+                    }
                 }
             }
 
@@ -96,6 +102,8 @@ object VivariumStreams {
                     settings.domStorageEnabled = true
                     settings.mediaPlaybackRequiresUserGesture = false
                     settings.userAgentString = VivariumMeta.UA
+                    CookieManager.getInstance().setAcceptCookie(true)
+                    CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
 
                     webChromeClient = object : WebChromeClient() {
                         override fun onConsoleMessage(m: ConsoleMessage?): Boolean {
@@ -108,13 +116,27 @@ object VivariumStreams {
                     }
 
                     webViewClient = object : WebViewClient() {
-                        override fun onPageFinished(view: WebView?, url: String?) {
+                        override fun shouldInterceptRequest(
+                            view: WebView,
+                            request: android.webkit.WebResourceRequest
+                        ): android.webkit.WebResourceResponse? {
+                            val url = request.url.toString()
+                            if (url.contains("/api/c?")) recorded.add(url)
+                            return super.shouldInterceptRequest(view, request)
+                        }
+
+                        override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
+                            view.evaluateJavascript(hookScript()) {}
+                        }
+
+                        override fun onPageFinished(view: WebView, url: String?) {
                             super.onPageFinished(view, url)
                             if (url != null && url.startsWith(VivariumMeta.SITE) &&
-                                scriptStarted.compareAndSet(false, true)
+                                harvested.compareAndSet(false, true)
                             ) {
-                                view?.postDelayed({
-                                    view.evaluateJavascript(harvestScript(osPath)) { }
+                                view.postDelayed({
+                                    view.evaluateJavascript(hookScript()) {}
+                                    view.evaluateJavascript(harvestScript()) { }
                                 }, 1200L)
                             }
                         }
@@ -130,8 +152,7 @@ object VivariumStreams {
                 }
 
                 webView.loadUrl(watchUrl)
-
-                Handler(Looper.getMainLooper()).postDelayed({ finish(null) }, 74_000L)
+                Handler(Looper.getMainLooper()).postDelayed({ finish(null) }, 84_000L)
 
                 cont.invokeOnCancellation {
                     Handler(Looper.getMainLooper()).post {
@@ -147,8 +168,12 @@ object VivariumStreams {
         }
     }
 
-    private fun parseResult(payload: String?): VivStreamSet? {
-        if (payload.isNullOrBlank()) return null
+    private suspend fun parseResult(
+        payload: String?,
+        cookies: String?,
+        recorded: List<String>
+    ): VivStreamSet? {
+        if (payload.isNullOrBlank()) return recoverMasters(recorded, cookies)
         return try {
             val obj = JSONObject(payload)
             val links = mutableListOf<VivLink>()
@@ -171,14 +196,97 @@ object VivariumStreams {
                     subs.add(VivSub(url, s.optString("l").ifBlank { null }))
                 }
             }
-            if (links.isEmpty()) null else VivStreamSet(links, subs)
+            if (links.isEmpty()) recoverMasters(recorded, cookies)
+            else VivStreamSet(links, subs, cookies)
         } catch (e: Exception) {
             Log.d(TAG, "parse: ${e.message}")
-            null
+            recoverMasters(recorded, cookies)
         }
     }
 
-    private fun harvestScript(osPath: String): String = """
+    // page hooks can miss worker requests, so the webview log is replayed
+    private suspend fun recoverMasters(recorded: List<String>, cookies: String?): VivStreamSet? {
+        val headers = headers(cookies)
+        val links = mutableListOf<VivLink>()
+        for (url in recorded.distinct()) {
+            if (!url.startsWith("http")) continue
+            val body = try {
+                com.lagradost.cloudstream3.app.get(url, headers = headers, timeout = 15_000L).text
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                continue
+            }
+            if (!body.contains("#EXT-X-STREAM-INF")) continue
+            if (links.any { it.url == url }) continue
+            var quality = 0
+            val re = Regex("""RESOLUTION=\d+x(\d+)""")
+            for (m in re.findAll(body)) quality = maxOf(quality, m.groupValues[1].toIntOrNull() ?: 0)
+            links.add(VivLink("Vivarium ${links.size + 1}", url, quality))
+            if (links.size >= 12) break
+        }
+        return if (links.isEmpty()) null else VivStreamSet(links, emptyList(), cookies)
+    }
+
+    // only master playlists carry both video and audio renditions
+    private fun hookScript(): String = """
+        (function(){
+          if (window.__vivHooked) return;
+          window.__vivHooked = true;
+          window.__cap = [];
+          window.__masters = [];
+          window.__masterBody = {};
+          window.__os = '';
+          function cap(u){ if (window.__cap.indexOf(u) === -1) window.__cap.push(u); }
+          function body(u, t){
+            if (t.indexOf('#EXT-X-STREAM-INF') !== -1) {
+              if (window.__masters.indexOf(u) === -1) window.__masters.push(u);
+              window.__masterBody[u] = t;
+            }
+          }
+          var of = window.fetch;
+          window.fetch = function(input, init){
+            var url = typeof input === 'string' ? input : (input && input.url) || '';
+            var pr = of.apply(this, arguments);
+            if (url.indexOf('/api/c?') === -1 && url.indexOf('/api/os') === -1) return pr;
+            return pr.then(function(r){
+              try {
+                var c = r.clone();
+                c.text().then(function(t){
+                  if (url.indexOf('/api/c?') !== -1) body(url, t);
+                  else window.__os = t;
+                }).catch(function(){});
+              } catch (e) {}
+              return r;
+            });
+          };
+          var oo = XMLHttpRequest.prototype.open;
+          XMLHttpRequest.prototype.open = function(m, u){
+            try {
+              var url = String(u);
+              if (url.indexOf('/api/c?') !== -1) {
+                cap(url);
+                this.addEventListener('load', function(){
+                  try {
+                    var t = this.responseText || '';
+                    if (!t && this.response instanceof ArrayBuffer) {
+                      t = new TextDecoder().decode(this.response);
+                    }
+                    body(url, t);
+                  } catch (e) {}
+                });
+              } else if (url.indexOf('/api/os') !== -1) {
+                this.addEventListener('load', function(){
+                  try { window.__os = this.responseText || ''; } catch (e) {}
+                });
+              }
+            } catch (e) {}
+            return oo.apply(this, arguments);
+          };
+        })();
+    """.trimIndent()
+
+    private fun harvestScript(): String = """
         (async function(){
           var SITE = 'https://vivarium.st';
           var out = {links: [], subs: []};
@@ -186,44 +294,32 @@ object VivariumStreams {
           function vis(e){ return e && e.offsetParent !== null; }
           function txt(e){ return (e.innerText || e.textContent || '').trim(); }
           function abs(u){ return u.indexOf('http') === 0 ? u : SITE + u; }
-
-          var cap = [];
-          function note(u){
-            u = abs(u);
-            for (var i = 0; i < cap.length; i++) if (cap[i] === u) return;
-            cap.push(u);
+          function done(o){
+            var s = JSON.stringify(o);
+            try { window.VivBridge.done(s); } catch (e) {}
+            console.log('VIVARIUM_RESULT:' + s);
+            return s;
           }
-          var of = window.fetch;
-          window.fetch = function(input, init){
-            var url = typeof input === 'string' ? input : (input && input.url) || '';
-            var pr = of.apply(this, arguments);
-            try {
-              if (url.indexOf('/api/c?') !== -1) {
-                pr.then(function(){ note(url); }).catch(function(){});
-              }
-            } catch (e) {}
-            return pr;
-          };
-          var oo = XMLHttpRequest.prototype.open;
-          XMLHttpRequest.prototype.open = function(m, u){
-            try { if (String(u).indexOf('/api/c?') !== -1) this.addEventListener('load', function(){ note(u); }); } catch (e) {}
-            return oo.apply(this, arguments);
-          };
 
           var settings = null;
-          for (var w = 0; w < 40; w++) {
+          for (var w = 0; w < 60; w++) {
             settings = document.querySelector('button[aria-label="Settings"]');
             if (settings && vis(settings)) break;
             await sleep(500);
           }
           if (!settings) return done(out);
 
-          var play = document.querySelector('button[aria-label="Play"]');
-          if (play && vis(play)) play.click();
-          await sleep(5000);
+          var video = document.querySelector('video');
+          if (video && video.paused) { try { video.play(); } catch (e) {} }
+          await sleep(3500);
 
           function panelEls(){
-            return document.querySelectorAll('[class*="panel"] button, [class*="panel"] [role="button"]');
+            var out = [];
+            var els = document.querySelectorAll('[class*="panel"] *');
+            for (var i = 0; i < els.length; i++) {
+              if (els[i].childElementCount === 0) out.push(els[i]);
+            }
+            return out;
           }
           function leafClick(label){
             var els = document.querySelectorAll('[class*="panel"] *');
@@ -233,22 +329,6 @@ object VivariumStreams {
             }
             return false;
           }
-          async function qualityOf(url){
-            try {
-              var r = await fetch(url, {headers: {'x-ts': String(Math.floor(Date.now() / 1000))}});
-              var t = await r.text();
-              var m = /RESOLUTION=(\d+)x(\d+)/.exec(t.slice(0, 600));
-              if (m) return parseInt(m[2], 10);
-              m = /NAME="(\d{3,4})p"/.exec(t.slice(0, 600));
-              if (m) return parseInt(m[1], 10);
-            } catch (e) {}
-            return 0;
-          }
-          async function emit(name, idx){
-            if (idx < 0 || idx >= cap.length) return;
-            var q = await qualityOf(cap[idx]);
-            out.links.push({n: name, u: cap[idx], q: q});
-          }
 
           settings.click();
           await sleep(700);
@@ -256,46 +336,82 @@ object VivariumStreams {
           var current = '';
           var els = panelEls();
           for (var i = 0; i < els.length; i++) {
-            var t = txt(els[i]);
-            if (t.indexOf('Source\n') === 0) { current = t.split('\n')[1].trim(); break; }
+            if (txt(els[i]) === 'Source' && els[i].parentElement) {
+              var lines = txt(els[i].parentElement).split('\n');
+              if (lines.length > 1) current = lines[1].trim();
+              break;
+            }
           }
 
           leafClick('Source');
-          await sleep(700);
+          await sleep(800);
 
-          var skip = ['Source', 'Quality', 'Subtitles', 'Audio', 'Playback speed', 'Volume', 'Sleep timer', 'Picture', 'Report a problem', 'Playback info', 'Shortcuts', 'Timing', 'Style', 'More languages', 'Upload file', 'Default', 'Off', 'Normal'];
+          var skip = ['4K', '1080p', '720p', '480p', '360p', 'Auto'];
           var names = [];
           els = panelEls();
+          var start = -1, end = els.length;
           for (var i = 0; i < els.length; i++) {
+            var t = txt(els[i]);
+            if (start === -1 && t === 'Source') { start = i; continue; }
+            if (start !== -1 && t === 'Subtitles') { end = i; break; }
+          }
+          for (var i = start + 1; i < end; i++) {
             var t = txt(els[i]);
             if (t && t.indexOf('\n') === -1 && t.length < 30 && skip.indexOf(t) === -1 && names.indexOf(t) === -1) names.push(t);
           }
 
-          var preCount = cap.length;
+          var lastMaster = window.__masters.length ? window.__masters[window.__masters.length - 1] : '';
           for (var n = 0; n < names.length; n++) {
-            var before = cap.length;
+            var beforeM = window.__masters.length;
+            var beforeC = window.__cap.length;
             var clicked = false;
             var btns = panelEls();
             for (var i = 0; i < btns.length; i++) {
               if (txt(btns[i]) === names[n] && vis(btns[i])) { btns[i].click(); clicked = true; break; }
             }
             if (!clicked) continue;
-            for (var k = 0; k < 7 && cap.length === before; k++) await sleep(700);
-            await sleep(600);
-            if (cap.length > before) {
-              await emit(names[n], before);
-            } else if (names[n] === current && preCount > 0) {
-              await emit(names[n], 0);
+
+            var master = '';
+            for (var k = 0; k < 18; k++) {
+              await sleep(500);
+              if (window.__masters.length > beforeM) {
+                master = window.__masters[window.__masters.length - 1];
+                break;
+              }
+              if (window.__cap.length > beforeC) {
+                var caps = window.__cap.slice(beforeC);
+                for (var ci = 0; ci < caps.length; ci++) {
+                  if (window.__masterBody[caps[ci]]) { master = caps[ci]; break; }
+                }
+                if (master) break;
+              }
+            }
+            if (!master && names[n] === current && lastMaster) master = lastMaster;
+            if (master) {
+              var body = window.__masterBody[master] || '';
+              var q = 0;
+              var re = /RESOLUTION=\d+x(\d+)/g;
+              var m;
+              while ((m = re.exec(body))) q = Math.max(q, parseInt(m[1], 10));
+              if (!q) {
+                m = /NAME="(\d{3,4})p"/.exec(body);
+                if (m) q = parseInt(m[1], 10);
+              }
+              out.links.push({n: names[n], u: master, q: q});
+              lastMaster = master;
             }
             settings.click();
-            await sleep(500);
+            await sleep(400);
             leafClick('Source');
-            await sleep(500);
+            await sleep(400);
           }
 
+          if (!window.__os) {
+            leafClick('Subtitles');
+            await sleep(1500);
+          }
           try {
-            var r = await fetch('OSPATH', {headers: {'x-ts': String(Math.floor(Date.now() / 1000))}});
-            var j = await r.json();
+            var j = JSON.parse(window.__os || '{}');
             var subs = j.subtitles || [];
             for (var i = 0; i < subs.length; i++) {
               if (subs[i].url) out.subs.push({u: abs(subs[i].url), l: subs[i].label || subs[i].lang});
@@ -303,13 +419,16 @@ object VivariumStreams {
           } catch (e) {}
 
           return done(out);
-
-          function done(o){
-            var s = JSON.stringify(o);
-            try { window.VivBridge.done(s); } catch (e) {}
-            console.log('VIVARIUM_RESULT:' + s);
-            return s;
-          }
         })();
-    """.trimIndent().replace("OSPATH", osPath)
+    """.trimIndent()
+
+    fun headers(cookies: String?): Map<String, String> {
+        val h = mutableMapOf(
+            "User-Agent" to VivariumMeta.UA,
+            "Referer" to "${VivariumMeta.SITE}/",
+            "Origin" to VivariumMeta.SITE,
+        )
+        cookies?.takeIf { it.isNotBlank() }?.let { h["Cookie"] = it }
+        return h
+    }
 }
