@@ -126,6 +126,7 @@ object VivariumStreams {
                         }
 
                         override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
+                            view.evaluateJavascript(muteScript()) {}
                             view.evaluateJavascript(hookScript()) {}
                         }
 
@@ -229,6 +230,30 @@ object VivariumStreams {
     }
 
     // only master playlists carry both video and audio renditions
+    private fun muteScript(): String = """
+        (function(){
+          if (window.__vivMuted) return;
+          window.__vivMuted = true;
+          function all(root){
+            var out = [].slice.call(root.querySelectorAll('video'));
+            var els = root.querySelectorAll('*');
+            for (var i = 0; i < els.length; i++) {
+              if (els[i].shadowRoot) out = out.concat(all(els[i].shadowRoot));
+            }
+            return out;
+          }
+          function mute(){
+            var vs = all(document);
+            for (var i = 0; i < vs.length; i++) vs[i].muted = true;
+          }
+          mute();
+          setInterval(mute, 500);
+          try {
+            new MutationObserver(mute).observe(document.documentElement, {childList: true, subtree: true});
+          } catch (e) {}
+        })();
+    """.trimIndent()
+
     private fun hookScript(): String = """
         (function(){
           if (window.__vivHooked) return;
@@ -237,7 +262,8 @@ object VivariumStreams {
           window.__masters = [];
           window.__masterBody = {};
           window.__os = '';
-          function cap(u){ if (window.__cap.indexOf(u) === -1) window.__cap.push(u); }
+          function abs(u){ try { return new URL(u, location.href).href; } catch (e) { return u; } }
+          function cap(u){ u = abs(u); if (window.__cap.indexOf(u) === -1) window.__cap.push(u); }
           function body(u, t){
             if (t.indexOf('#EXT-X-STREAM-INF') !== -1) {
               if (window.__masters.indexOf(u) === -1) window.__masters.push(u);
@@ -246,7 +272,7 @@ object VivariumStreams {
           }
           var of = window.fetch;
           window.fetch = function(input, init){
-            var url = typeof input === 'string' ? input : (input && input.url) || '';
+            var url = abs(typeof input === 'string' ? input : (input && input.url) || '');
             var pr = of.apply(this, arguments);
             if (url.indexOf('/api/c?') === -1 && url.indexOf('/api/os') === -1) return pr;
             return pr.then(function(r){
@@ -260,6 +286,17 @@ object VivariumStreams {
               return r;
             });
           };
+          if (window.Worker) {
+            var op = Worker.prototype.postMessage;
+            Worker.prototype.postMessage = function(msg){
+              try {
+                var s = typeof msg === 'string' ? msg : JSON.stringify(msg);
+                var m = /https?:\/\/[^"'\\\s]+\/api\/c\?[^\s"'\\]+/.exec(s);
+                if (m) cap(abs(m[0]));
+              } catch (e) {}
+              return op.apply(this, arguments);
+            };
+          }
           var oo = XMLHttpRequest.prototype.open;
           XMLHttpRequest.prototype.open = function(m, u){
             try {
@@ -309,9 +346,47 @@ object VivariumStreams {
           }
           if (!settings) return done(out);
 
-          var video = document.querySelector('video');
-          if (video && video.paused) { try { video.play(); } catch (e) {} }
+          function allVideos(root){
+            var out = [].slice.call(root.querySelectorAll('video'));
+            var els = root.querySelectorAll('*');
+            for (var i = 0; i < els.length; i++) {
+              if (els[i].shadowRoot) out = out.concat(allVideos(els[i].shadowRoot));
+            }
+            return out;
+          }
+          function muteAll(){
+            var vs = allVideos(document);
+            for (var i = 0; i < vs.length; i++) vs[i].muted = true;
+          }
+          muteAll();
+          var vids = allVideos(document);
+          for (var vi = 0; vi < vids.length; vi++) {
+            if (vids[vi].paused) { try { vids[vi].play(); } catch (e) {} }
+          }
           await sleep(3500);
+          muteAll();
+
+          function fiberUrls(){
+            var out = [];
+            var els = document.querySelectorAll('*');
+            function walk(obj, depth){
+              if (!obj || depth > 3) return;
+              try {
+                for (var k in obj) {
+                  var v = obj[k];
+                  if (typeof v === 'string' && v.indexOf('/api/c?') !== -1) out.push(v);
+                  else if (v && typeof v === 'object') walk(v, depth + 1);
+                }
+              } catch (e) {}
+            }
+            for (var i = 0; i < els.length; i++) {
+              var keys = Object.keys(els[i]);
+              for (var j = 0; j < keys.length; j++) {
+                if (keys[j].indexOf('__reactProps$') === 0) walk(els[i][keys[j]], 0);
+              }
+            }
+            return out;
+          }
 
           function panelEls(){
             var out = [];
@@ -406,10 +481,40 @@ object VivariumStreams {
             await sleep(400);
           }
 
+          var extra = [];
+          try {
+            var perf = performance.getEntriesByType('resource') || [];
+            for (var pi = 0; pi < perf.length; pi++) {
+              if (perf[pi].name.indexOf('/api/c?') !== -1) extra.push(perf[pi].name);
+            }
+          } catch (e) {}
+          extra = extra.concat(fiberUrls());
+
+          if (!out.links.length) {
+            for (var fi = 0; fi < extra.length; fi++) {
+              var fu = extra[fi];
+              if (out.links.some(function(x){ return x.u === fu; })) continue;
+              try {
+                var fr = await fetch(fu, {headers: {'x-ts': String(Math.floor(Date.now() / 1000))}});
+                var ft = await fr.text();
+                if (ft.indexOf('#EXT-X-STREAM-INF') !== -1) {
+                  var fq = 0, fre = /RESOLUTION=\d+x(\d+)/g, fm;
+                  while ((fm = fre.exec(ft))) fq = Math.max(fq, parseInt(fm[1], 10));
+                  out.links.push({n: 'Vivarium', u: fu, q: fq});
+                }
+              } catch (e) {}
+            }
+          }
+
           if (!window.__os) {
             leafClick('Subtitles');
             await sleep(1500);
           }
+          try {
+            var vs = allVideos(document);
+            for (var vi = 0; vi < vs.length; vi++) vs[vi].pause();
+          } catch (e) {}
+
           try {
             var j = JSON.parse(window.__os || '{}');
             var subs = j.subtitles || [];
