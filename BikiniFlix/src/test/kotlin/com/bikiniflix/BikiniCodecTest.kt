@@ -64,7 +64,7 @@ class BikiniCodecTest {
     }
 
     @Test
-    fun `rewritePlaylist proxies media lines, map and media uris`() {
+    fun `rewritePlaylist proxies media lines, map and media uris and fills language`() {
         val playlist = """
             #EXTM3U
             #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",NAME="English",URI="/asset/a/audio.m3u8"
@@ -77,10 +77,32 @@ class BikiniCodecTest {
         val out = BikiniCodec.rewritePlaylist(playlist, "https://media.bikiniflix.xyz/asset/a/master.m3u8") { "P[$it]" }
         val lines = out.lines().filter { it.isNotBlank() }
         assertEquals(7, lines.size)
+        assertTrue(lines[1].contains("LANGUAGE=\"en\""))
+        assertTrue(lines[1].contains("NAME=\"English\""))
         assertTrue(lines[1].contains("URI=\"P[https://media.bikiniflix.xyz/asset/a/audio.m3u8]\""))
         assertTrue(lines[2].contains("URI=\"P[https://media.bikiniflix.xyz/asset/a/init.png]\""))
         assertEquals("P[https://media.bikiniflix.xyz/asset/a/seg1.png]", lines[4])
         assertEquals("P[https://media.bikiniflix.xyz/asset/a/seg2.png]", lines[6])
+    }
+
+    @Test
+    fun `existing LANGUAGE attribute is not overwritten`() {
+        val playlist = """#EXTM3U
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",NAME="English",LANGUAGE="en-GB",URI="/a.m3u8""""
+        val out = BikiniCodec.rewritePlaylist(playlist, "https://media.bikiniflix.xyz/master.m3u8") { "P[$it]" }
+        assertTrue(out.contains("LANGUAGE=\"en-GB\""))
+        assertEquals(1, Regex("""LANGUAGE="""").findAll(out).count())
+    }
+
+    @Test
+    fun `languageCodeFor maps real audio names`() {
+        assertEquals("en", BikiniCodec.languageCodeFor("English"))
+        assertEquals("hi", BikiniCodec.languageCodeFor("Hindi"))
+        assertEquals("fr", BikiniCodec.languageCodeFor("French"))
+        assertEquals("en", BikiniCodec.languageCodeFor("ENGLISH 2.0"))
+        assertEquals("es-419", BikiniCodec.languageCodeFor("Spanish Latin"))
+        assertEquals("en", BikiniCodec.languageCodeFor("English (Crunchyroll)"))
+        assertEquals(null, BikiniCodec.languageCodeFor("Not A Language"))
     }
 
     @Test
@@ -101,10 +123,12 @@ class BikiniCodecTest {
                 assertTrue(re, re.startsWith("P[https://media.bikiniflix.xyz/asset/bikini4/"))
             }
         }
-        // every EXT-X-MEDIA audio uri got proxied too
+        // every EXT-X-MEDIA audio uri got proxied and a language
         val mediaCount = master.lines().count { it.startsWith("#EXT-X-MEDIA") }
         val proxiedMedia = out.lines().count { it.startsWith("#EXT-X-MEDIA") && it.contains("URI=\"P[") }
         assertEquals(mediaCount, proxiedMedia)
+        val withLanguage = out.lines().count { it.startsWith("#EXT-X-MEDIA") && it.contains("LANGUAGE=") }
+        assertEquals(mediaCount, withLanguage)
         assertTrue(mediaCount > 5)
     }
 }
