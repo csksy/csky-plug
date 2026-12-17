@@ -106,6 +106,25 @@ class BikiniCodecTest {
     }
 
     @Test
+    fun `cacheSubtitleFile writes a vtt file and returns a file uri`() {
+        val text = "WEBVTT\n\n00:01.000 --> 00:02.000\nhello"
+        val uri = BikiniCodec.cacheSubtitleFile(
+            "https://media.bikiniflix.xyz/asset/bikini1/AbC-123_xyz", text
+        )
+        assertTrue(uri, uri != null && uri.startsWith("file:") && uri.endsWith(".vtt"))
+        val file = java.io.File(java.net.URI(uri))
+        assertEquals(text, file.readText())
+        // same caption url -> same file, different url -> different file
+        assertEquals(
+            uri,
+            BikiniCodec.cacheSubtitleFile("https://media.bikiniflix.xyz/asset/bikini1/AbC-123_xyz", text)
+        )
+        assertTrue(
+            BikiniCodec.cacheSubtitleFile("https://media.bikiniflix.xyz/asset/bikini1/Other", text) != uri
+        )
+    }
+
+    @Test
     fun `rewritePlaylist handles the real bikini4 master`() {
         val master = javaClass.getResourceAsStream("/bikini4_master.m3u8")!!
             .readBytes().toString(Charsets.UTF_8)
