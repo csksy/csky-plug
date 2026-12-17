@@ -1,0 +1,83 @@
+package com.bikiniflix
+
+import java.net.URI
+
+/**
+ * Pure decoding logic for Bikini 4 Multi, kept free of Android dependencies
+ * so it can be unit tested on the JVM.
+ */
+internal object BikiniCodec {
+
+    fun isPng(data: ByteArray): Boolean =
+        data.size >= 8 && data[0] == 0x89.toByte() && data[1] == 'P'.code.toByte() &&
+            data[2] == 'N'.code.toByte() && data[3] == 'G'.code.toByte()
+
+    /**
+     * Exact port of the site player's loader: skip the PNG signature and chunks
+     * until IEND, then XOR every remaining byte with 0xA5.
+     */
+    fun unwrapPngXor(data: ByteArray): ByteArray {
+        var offset = 0
+        if (isPng(data)) {
+            offset = if (data.size >= 2963) {
+                2963
+            } else {
+                var pos = 8
+                while (pos + 12 <= data.size) {
+                    val length = ((data[pos].toInt() and 0xFF) shl 24) or
+                        ((data[pos + 1].toInt() and 0xFF) shl 16) or
+                        ((data[pos + 2].toInt() and 0xFF) shl 8) or
+                        (data[pos + 3].toInt() and 0xFF)
+                    if (length < 0 || length > data.size - pos - 12) break
+                    val isEnd = data[pos + 4] == 'I'.code.toByte() && data[pos + 5] == 'E'.code.toByte() &&
+                        data[pos + 6] == 'N'.code.toByte() && data[pos + 7] == 'D'.code.toByte()
+                    pos += length + 12
+                    if (isEnd) {
+                        offset = pos
+                        break
+                    }
+                }
+                offset
+            }
+        }
+        val out = ByteArray(data.size - offset)
+        for (i in out.indices) out[i] = (data[offset + i].toInt() xor 0xA5).toByte()
+        return out
+    }
+
+    fun resolveUrl(base: String, ref: String): String =
+        try {
+            URI(base).resolve(ref).toString()
+        } catch (_: Exception) {
+            ref
+        }
+
+    fun kindFor(url: String): String = when {
+        url.contains(".m3u8") -> "play.m3u8"
+        url.contains(".vtt") -> "sub.vtt"
+        else -> "seg.mp4"
+    }
+
+    /** Rewrites every media reference of an HLS playlist through [proxify]. */
+    fun rewritePlaylist(text: String, baseUrl: String, proxify: (String) -> String): String {
+        val sb = StringBuilder()
+        for (rawLine in text.lineSequence()) {
+            val line = rawLine.trim()
+            when {
+                line.isEmpty() -> sb.append(rawLine)
+                line.startsWith("#") -> {
+                    if (line.contains("URI=\"")) {
+                        sb.append(Regex("""URI="([^"]+)"""").replace(rawLine) { m ->
+                            "URI=\"" + proxify(resolveUrl(baseUrl, m.groupValues[1])) + "\""
+                        })
+                    } else {
+                        sb.append(rawLine)
+                    }
+                }
+                else -> sb.append(proxify(resolveUrl(baseUrl, line)))
+            }
+            sb.append('\n')
+        }
+        return sb.toString()
+    }
+}
