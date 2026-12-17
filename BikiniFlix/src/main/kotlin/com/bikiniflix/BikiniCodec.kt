@@ -104,6 +104,7 @@ internal object BikiniCodec {
     )
 
     /** ISO language code for a human readable track name like "English". */
+    /** ISO language code for a human readable track name like "English". */
     fun languageCodeFor(name: String): String? {
         val clean = name
             .replace(Regex("""\s*\(.*?\)"""), "")
@@ -125,4 +126,19 @@ internal object BikiniCodec {
         if (lower.length in 2..3 && locales.any { it.language == lower }) return lower
         return null
     }
+
+    /**
+     * Stores a caption as a local `.vtt` file and returns its `file://` uri.
+     * CloudStream derives the subtitle mime type from the url extension and
+     * ExoPlayer reads file uris natively, so no local server is needed.
+     */
+    fun cacheSubtitleFile(captionUrl: String, text: String): String? = runCatching {
+        // the asset token is unique per caption file, so names never collide
+        val key = captionUrl.substringAfterLast('/')
+            .replace(Regex("[^A-Za-z0-9_-]"), "_")
+            .take(64)
+        val file = java.io.File(System.getProperty("java.io.tmpdir"), "koto_sub_$key.vtt")
+        if (!file.exists() || file.length() == 0L) file.writeText(text, Charsets.UTF_8)
+        file.toURI().toString()
+    }.getOrNull()
 }
