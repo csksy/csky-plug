@@ -63,6 +63,9 @@ class BikiniFlixProvider : MainAPI() {
         "Referer" to "$mainUrl/",
     )
 
+    // caption url -> local .vtt file, re-used across episodes of the session
+    private val subtitleFileCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+
     // ------------------------------------------------------------------ home / search
 
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
@@ -276,16 +279,18 @@ class BikiniFlixProvider : MainAPI() {
             emptyList()
         }
 
-        val subtitles = root.getAsJsonArray("captions")?.mapNotNull { el ->
+        val captionPairs = root.getAsJsonArray("captions")?.mapNotNull { el ->
             val cap = el.takeIf { it.isJsonObject }?.asJsonObject ?: return@mapNotNull null
             val subUrl = cap.str("url")?.let { absoluteMedia(it) } ?: return@mapNotNull null
             val code = cap.str("language") ?: cap.str("label") ?: "und"
-            val text = runCatching { app.get(subUrl, headers = mediaHeaders).text }.getOrNull()
-                ?: return@mapNotNull null
-            if (!text.trimStart('\uFEFF').trimStart().startsWith("WEBVTT")) return@mapNotNull null
-            val local = cacheSubtitle(text) ?: return@mapNotNull null
-            languageName(code) to local
+            languageName(code) to subUrl
         } ?: emptyList()
+
+        val subtitles = coroutineScope {
+            captionPairs.chunked(6).flatMap { chunk ->
+                chunk.map { (label, subUrl) -> async { localSubtitle(label, subUrl) } }.awaitAll()
+            }
+        }.filterNotNull()
 
         return Resolved(links, subtitles)
     }
@@ -295,6 +300,15 @@ class BikiniFlixProvider : MainAPI() {
      * (`vtt` -> text/vtt) and ExoPlayer reads file uris natively, so captions
      * are stored as local `.vtt` files instead of going through the decoder.
      */
+    private suspend fun localSubtitle(label: String, url: String): Pair<String, String>? {
+        subtitleFileCache[url]?.let { return label to it }
+        val text = runCatching { app.get(url, headers = mediaHeaders).text }.getOrNull() ?: return null
+        if (!text.trimStart('\uFEFF').trimStart().startsWith("WEBVTT")) return null
+        val local = cacheSubtitle(text) ?: return null
+        subtitleFileCache[url] = local
+        return label to local
+    }
+
     private fun cacheSubtitle(text: String): String? = runCatching {
         val name = "koto_sub_" + Integer.toHexString(text.hashCode()) + ".vtt"
         val file = java.io.File(System.getProperty("java.io.tmpdir"), name)
