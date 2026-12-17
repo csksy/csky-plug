@@ -304,14 +304,15 @@ class BikiniFlixProvider : MainAPI() {
         subtitleFileCache[url]?.let { return label to it }
         val text = runCatching { app.get(url, headers = mediaHeaders).text }.getOrNull() ?: return null
         if (!text.trimStart('\uFEFF').trimStart().startsWith("WEBVTT")) return null
-        val local = cacheSubtitle(text) ?: return null
+        val local = cacheSubtitle(url, text) ?: return null
         subtitleFileCache[url] = local
         return label to local
     }
 
-    private fun cacheSubtitle(text: String): String? = runCatching {
-        val name = "koto_sub_" + Integer.toHexString(text.hashCode()) + ".vtt"
-        val file = java.io.File(System.getProperty("java.io.tmpdir"), name)
+    private fun cacheSubtitle(url: String, text: String): String? = runCatching {
+        // the asset token is unique per caption file, so names never collide
+        val key = url.substringAfterLast('/').replace(Regex("[^A-Za-z0-9_-]"), "_").take(64)
+        val file = java.io.File(System.getProperty("java.io.tmpdir"), "koto_sub_$key.vtt")
         if (!file.exists() || file.length() == 0L) file.writeText(text, Charsets.UTF_8)
         file.toURI().toString()
     }.getOrNull()
