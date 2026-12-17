@@ -1,0 +1,23 @@
+{
+  "url": "https://raw.githubusercontent.com/KSHITIJ8473/csky-builds/builds/KototvAnime.cs3",
+  "status": 1,
+  "version": 1,
+  "name": "KototvAnime",
+  "internalName": "KototvAnime",
+  "authors": "{KSHITIJ8473}",
+  "description": "Koto anime - Watch Anime Sub & Dub in HD",
+  "fileSize": 0,
+  "repositoryUrl": "https://github.com/KSHITIJ8473/csky",
+  "language": "en",
+  "tvTypes": {"Anime", "AnimeMovie", "OVA"},
+  "iconUrl": "https://kototv.to/uploads/branding/favicon_1789506839.png",
+  "apiVersion": 1,
+  "cloudstream": {
+    "description": "Koto anime - Watch Anime Sub & Dub in HD",
+    "authors": ["KSHITIJ8473"],
+    "status": 1,
+    "tvTypes": ["Anime", "AnimeMovie", "OVA"],
+    "language": "en",
+    "iconUrl": "https://kototv.to/uploads/branding/favicon_1789506839.png"
+  }
+}
