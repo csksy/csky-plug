@@ -86,6 +86,9 @@ class BikiniProxyServerTest {
         assertTrue(playlist, playlist.startsWith("#EXTM3U"))
         // every media reference goes through the proxy now
         assertTrue(playlist, playlist.contains("URI=\"http://127.0.0.1:"))
+        // the audio rendition got a language so the player shows a real track name
+        assertTrue(playlist, playlist.contains("LANGUAGE=\"en\""))
+        assertTrue(playlist, playlist.contains("NAME=\"English\""))
         val segmentLines = playlist.lines().filter { it.isNotBlank() && !it.startsWith("#") }
         assertEquals(1, segmentLines.size)
 

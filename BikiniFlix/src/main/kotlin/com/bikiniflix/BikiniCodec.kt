@@ -1,6 +1,7 @@
 package com.bikiniflix
 
 import java.net.URI
+import java.util.Locale
 
 /**
  * Pure decoding logic for Bikini 4 Multi, kept free of Android dependencies
@@ -58,7 +59,11 @@ internal object BikiniCodec {
         else -> "seg.mp4"
     }
 
-    /** Rewrites every media reference of an HLS playlist through [proxify]. */
+    /**
+     * Rewrites every media reference of an HLS playlist through [proxify] and
+     * fills in a missing `LANGUAGE` attribute for audio/subtitle renditions,
+     * so the player lists real track names instead of "und".
+     */
     fun rewritePlaylist(text: String, baseUrl: String, proxify: (String) -> String): String {
         val sb = StringBuilder()
         for (rawLine in text.lineSequence()) {
@@ -66,18 +71,58 @@ internal object BikiniCodec {
             when {
                 line.isEmpty() -> sb.append(rawLine)
                 line.startsWith("#") -> {
-                    if (line.contains("URI=\"")) {
-                        sb.append(Regex("""URI="([^"]+)"""").replace(rawLine) { m ->
-                            "URI=\"" + proxify(resolveUrl(baseUrl, m.groupValues[1])) + "\""
-                        })
-                    } else {
-                        sb.append(rawLine)
+                    var rewritten = line
+                    if (line.startsWith("#EXT-X-MEDIA") && !line.contains("LANGUAGE=")) {
+                        val name = Regex("""NAME="([^"]*)"""").find(line)?.groupValues?.get(1)
+                        val code = name?.let { languageCodeFor(it) }
+                        if (code != null) {
+                            rewritten = rewritten.replaceFirst(
+                                Regex("""(TYPE=(?:AUDIO|SUBTITLES))"""),
+                                "$1,LANGUAGE=\"$code\""
+                            )
+                        }
                     }
+                    if (rewritten.contains("URI=\"")) {
+                        rewritten = Regex("""URI="([^"]+)"""").replace(rewritten) { m ->
+                            "URI=\"" + proxify(resolveUrl(baseUrl, m.groupValues[1])) + "\""
+                        }
+                    }
+                    sb.append(rewritten)
                 }
                 else -> sb.append(proxify(resolveUrl(baseUrl, line)))
             }
             sb.append('\n')
         }
         return sb.toString()
+    }
+
+    private val extraLanguageNames = mapOf(
+        "spanish latin" to "es-419",
+        "latin spanish" to "es-419",
+        "portuguese brazil" to "pt-BR",
+        "english (crunchyroll)" to "en",
+    )
+
+    /** ISO language code for a human readable track name like "English". */
+    fun languageCodeFor(name: String): String? {
+        val clean = name
+            .replace(Regex("""\s*\(.*?\)"""), "")
+            .replace(Regex("""\s+\d\.\d.*$"""), "")
+            .trim()
+        if (clean.isBlank()) return null
+        extraLanguageNames[clean.lowercase()]?.let { return it }
+
+        val locales = Locale.getAvailableLocales()
+        locales.firstOrNull {
+            it.displayLanguage.equals(clean, ignoreCase = true) && it.language.isNotBlank()
+        }?.let { return it.language }
+        locales.firstOrNull {
+            it.getDisplayLanguage(Locale.ENGLISH).equals(clean, ignoreCase = true) && it.language.isNotBlank()
+        }?.let { return it.language }
+
+        // a raw code like "en" or "hi" is used as-is when it is a known language
+        val lower = clean.lowercase()
+        if (lower.length in 2..3 && locales.any { it.language == lower }) return lower
+        return null
     }
 }

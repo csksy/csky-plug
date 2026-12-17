@@ -14,16 +14,17 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 
 /**
- * Localhost proxy for Bikini 4 Multi.
+ * Localhost decoder for Bikini 4 Multi only.
  *
  * The site serves its HLS segments as fake PNG files whose payload is XOR-ed
  * with 0xA5 (source4 JSON says `"encoded":"png-xor-a5"`). ExoPlayer cannot
- * decode that on its own, so this server rewrites the playlists, downloads
- * each segment, strips the PNG container and XOR-decodes it back to fMP4
- * before handing it to the player (see [BikiniCodec]).
+ * decode that on its own, so this server rewrites the playlists (also filling
+ * in missing track languages), downloads each segment, strips the PNG
+ * container and XOR-decodes it back to fMP4 before handing it to the player
+ * (see [BikiniCodec]).
  *
- * It also re-serves subtitle files with a proper `.vtt` path so the app's
- * subtitle parser always recognises them.
+ * Bikini 1 needs none of this: its segments are plain fMP4 and it is played
+ * directly.
  */
 object BikiniProxyServer {
 
@@ -39,6 +40,9 @@ object BikiniProxyServer {
     private var running = false
 
     private val token: String = UUID.randomUUID().toString().replace("-", "").take(16)
+
+    // playlists are static per asset - keep the rewritten text around
+    private val playlistCache = java.util.concurrent.ConcurrentHashMap<String, String>()
 
     private val httpClient = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
@@ -123,9 +127,11 @@ object BikiniProxyServer {
                     val head = String(body, 0, minOf(body.size, 96), Charsets.UTF_8).trimStart('\uFEFF')
                     when {
                         head.startsWith("#EXTM3U") -> {
-                            val rewritten = BikiniCodec.rewritePlaylist(
+                            if (playlistCache.size > 200) playlistCache.clear()
+                            val rewritten = playlistCache[target] ?: BikiniCodec.rewritePlaylist(
                                 String(body, Charsets.UTF_8), target
                             ) { absolute -> proxify(absolute, BikiniCodec.kindFor(absolute)) }
+                                .also { playlistCache[target] = it }
                             writeResponse(
                                 socket.getOutputStream(), 200,
                                 "application/vnd.apple.mpegurl", rewritten.toByteArray(Charsets.UTF_8),

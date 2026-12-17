@@ -280,11 +280,27 @@ class BikiniFlixProvider : MainAPI() {
             val cap = el.takeIf { it.isJsonObject }?.asJsonObject ?: return@mapNotNull null
             val subUrl = cap.str("url")?.let { absoluteMedia(it) } ?: return@mapNotNull null
             val code = cap.str("language") ?: cap.str("label") ?: "und"
-            languageName(code) to BikiniProxyServer.proxify(subUrl, "sub.vtt")
+            val text = runCatching { app.get(subUrl, headers = mediaHeaders).text }.getOrNull()
+                ?: return@mapNotNull null
+            if (!text.trimStart('\uFEFF').trimStart().startsWith("WEBVTT")) return@mapNotNull null
+            val local = cacheSubtitle(text) ?: return@mapNotNull null
+            languageName(code) to local
         } ?: emptyList()
 
         return Resolved(links, subtitles)
     }
+
+    /**
+     * CloudStream guesses the subtitle mime type from the url extension
+     * (`vtt` -> text/vtt) and ExoPlayer reads file uris natively, so captions
+     * are stored as local `.vtt` files instead of going through the decoder.
+     */
+    private fun cacheSubtitle(text: String): String? = runCatching {
+        val name = "koto_sub_" + Integer.toHexString(text.hashCode()) + ".vtt"
+        val file = java.io.File(System.getProperty("java.io.tmpdir"), name)
+        if (!file.exists() || file.length() == 0L) file.writeText(text, Charsets.UTF_8)
+        file.toURI().toString()
+    }.getOrNull()
 
     /** Bikini 4 Multi: PNG-XOR-A5 segments, proxied through the local decoder. */
     private suspend fun resolveBikini4(path: String): Resolved {
