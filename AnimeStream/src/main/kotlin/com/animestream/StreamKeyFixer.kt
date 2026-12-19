@@ -26,8 +26,9 @@ import org.chromium.net.UrlResponseInfo
 
 /**
  * The site's HLS playlists point at a key endpoint that does not return the
- * raw AES-128 key: the real segment key is the hex-decoded media id, which the
- * site's player derives in JavaScript. ExoPlayer cannot do that, so this
+ * raw AES-128 key. Every audio/video version lives under an asset id in the
+ * playlist path, and the real segment key is that asset id hex-decoded, which
+ * the site's player derives in JavaScript. ExoPlayer cannot do that, so this
  * server serves the playlists with the key uri swapped for the derived key.
  * Media segments are fetched by the player directly from the CDN.
  */
@@ -86,8 +87,8 @@ object StreamKeyFixer {
             "?u=${URLEncoder.encode(playlistUrl, "UTF-8")}&k=$mediaId"
     }
 
-    private fun keyPath(mediaId: String): String =
-        "http://127.0.0.1:$serverPort/$token/key.bin?k=$mediaId"
+    private fun keyPath(assetId: String): String =
+        "http://127.0.0.1:$serverPort/$token/key.bin?k=$assetId"
 
     // the media cdn rejects jvm and okhttp TLS fingerprints, so on a device the
     // request is repeated through cronet, which uses the browser TLS stack
@@ -230,20 +231,23 @@ object StreamKeyFixer {
         }
     }
 
-    private fun rewritePlaylist(text: String, baseUrl: String, mediaId: String): String {
+    private fun rewritePlaylist(text: String, baseUrl: String, fallbackId: String): String {
+        // every version lives under /{assetId}_{locale}/..., and the aes key is
+        // the hex-decoded asset id of that version
+        val assetId = Regex("[0-9a-f]{32}").find(baseUrl)?.value ?: fallbackId
         val sb = StringBuilder()
         for (raw in text.lineSequence()) {
             val line = raw.trim()
             when {
                 line.isEmpty() -> sb.append(raw)
                 line.startsWith("#EXT-X-KEY") && line.contains("URI=\"") -> {
-                    sb.append(line.replace(Regex("""URI="([^"]+)""""), "URI=\"${keyPath(mediaId)}\""))
+                    sb.append(line.replace(Regex("""URI="([^"]+)""""), "URI=\"${keyPath(assetId)}\""))
                 }
                 line.startsWith("#") -> {
                     if (line.contains("URI=\"")) {
                         sb.append(Regex("""URI="([^"]+)"""").replace(line) { m ->
                             val absolute = resolve(baseUrl, m.groupValues[1])
-                            val out = if (absolute.contains(".m3u8")) proxied(absolute, mediaId) else absolute
+                            val out = if (absolute.contains(".m3u8")) proxied(absolute, fallbackId) else absolute
                             "URI=\"$out\""
                         })
                     } else {
@@ -252,7 +256,7 @@ object StreamKeyFixer {
                 }
                 else -> {
                     val absolute = resolve(baseUrl, line)
-                    sb.append(if (absolute.contains(".m3u8")) proxied(absolute, mediaId) else absolute)
+                    sb.append(if (absolute.contains(".m3u8")) proxied(absolute, fallbackId) else absolute)
                 }
             }
             sb.append('\n')
