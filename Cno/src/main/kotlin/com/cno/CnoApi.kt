@@ -89,6 +89,17 @@ data class CnoSeasonRef(
 )
 
 @JsonIgnoreProperties(ignoreUnknown = true)
+data class CnoSource(
+    val id: String? = null,
+    val kind: String? = null,
+    val url: String? = null,
+    val label: String? = null,
+    val origin: String? = null,
+    val family: Int? = null,
+    val own: Boolean? = null
+)
+
+@JsonIgnoreProperties(ignoreUnknown = true)
 data class CnoDetail(
     val type: String? = null,
     val id: Int? = null,
@@ -111,7 +122,8 @@ data class CnoDetail(
     val status: String? = null,
     val seasonList: List<CnoSeasonRef>? = null,
     val episodeCount: Int? = null,
-    val playable: Boolean? = null
+    val playable: Boolean? = null,
+    val sources: List<CnoSource>? = null
 )
 
 @JsonIgnoreProperties(ignoreUnknown = true)
@@ -219,10 +231,13 @@ object CnoApi {
             "$CNO_BASE/api/s/21/movie/$id?v=3"
         }
 
-    // the s/21 endpoint answers without the browser gate token, the
-    // returned master already carries absolute variant urls
+    suspend fun gatedMasterUrl(kind: String, id: Int, season: Int?, episode: Int?): String =
+        "${masterUrl(kind, id, season, episode)}&${CnoGate.gateParam()}"
+
+    // the returned master already carries absolute variant urls; the
+    // request needs the pass.js gate token or it answers 404
     suspend fun masterVariants(kind: String, id: Int, season: Int?, episode: Int?): List<Pair<Int, String>> {
-        val url = masterUrl(kind, id, season, episode)
+        val url = gatedMasterUrl(kind, id, season, episode)
         repeat(2) {
             val body = getJson(url)
             if (body != null) {

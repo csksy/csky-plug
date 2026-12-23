@@ -149,6 +149,25 @@ class CnoParseTest {
     }
 
     @Test
+    fun `gate script recorded in the HAR mints the HAR token under the stubs`() {
+        val script = resource("sample_pass.js")
+        val token = CnoGateEval.generateToken(script, "__psiih5abnrf", CNO_UA)
+        assertEquals("tqm7wu.hqg18-tSdZJn.k6Y9bwWTVx4Pcze_", token)
+        assertTrue(CnoGateEval.TOKEN_REGEX.matches(token ?: ""))
+    }
+
+    @Test
+    fun `recorded movie sources mark server 21 as the only self hosted hls`() {
+        val detail: CnoDetail = mapper.readValue(resource("sample_movie.json"))
+        val sources = detail.sources.orEmpty()
+        assertEquals(3, sources.size)
+        val own = sources.filter { it.kind == "hls" && it.own == true }
+        assertEquals(1, own.size)
+        assertEquals(21, own[0].family)
+        assertEquals("Server 21", own[0].label)
+    }
+
+    @Test
     fun `api url builders`() {
         assertEquals("https://cno.to/api/s/21/movie/969681?v=3", CnoApi.masterUrl("movie", 969681, null, null))
         assertEquals("https://cno.to/api/s/21/tv/254630/1/1?v=3", CnoApi.masterUrl("tv", 254630, 1, 1))
