@@ -223,6 +223,16 @@ class CnoProvider : MainAPI() {
         val episode = parts.getOrNull(4)?.toIntOrNull()
         if (kind == "tv" && (season == null || episode == null)) return false
 
+        // Self-hosted Server 21 (kind=hls, own=true) is the only stream
+        // source implemented. Titles whose source list has entries but
+        // no self-hosted HLS (external embeds only) get no links.
+        // TV details carry no sources list, so they fall through to the
+        // same Server 21 endpoints.
+        val sources = CnoApi.detail(kind, id)?.sources
+        if (!sources.isNullOrEmpty() && sources.none { it.kind == "hls" && it.own == true }) {
+            return false
+        }
+
         var emitted = false
         val streamHeaders = mapOf(
             "User-Agent" to CNO_UA,
@@ -252,7 +262,7 @@ class CnoProvider : MainAPI() {
                 newExtractorLink(
                     source = name,
                     name = "Server 21",
-                    url = CnoApi.masterUrl(kind, id, season, episode),
+                    url = CnoApi.gatedMasterUrl(kind, id, season, episode),
                     type = ExtractorLinkType.M3U8
                 ) {
                     this.referer = "$CNO_BASE/"
@@ -289,22 +299,9 @@ class CnoProvider : MainAPI() {
             )
         }
 
-        val files = CnoApi.downloadFiles(kind, id, season, episode)
-        for ((fileName, fileUrl) in files) {
-            callback.invoke(
-                newExtractorLink(
-                    source = name,
-                    name = fileName,
-                    url = fileUrl,
-                    type = ExtractorLinkType.VIDEO
-                ) {
-                    this.headers = mapOf("User-Agent" to CNO_UA)
-                    this.quality = qualityFromName(fileName)
-                }
-            )
-            emitted = true
-        }
-
+        // The site's download folder points at a third-party file host
+        // whose links answer 403/429 to app players; deliberately not
+        // emitted. Only the self-hosted Server 21 HLS above is linked.
         return emitted
     }
 }

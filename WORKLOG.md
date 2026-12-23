@@ -196,3 +196,41 @@ Existing v1 plugin re-verified end to end against a new Chrome HAR
   parsing, URL builders. `:Cno:testDebugUnitTest` green;
   `:Cno:make` produces `Cno.cs3` (manifest v2 + dex).
 - Direct requests only - no local proxy involved anywhere.
+
+
+---
+
+## Cno plugin v3 - on-device 404 fix (2026-12-24)
+
+Logcat (`logcat_2026_12_24_01_48.txt`) showed every playback failing:
+the Server 21 variants came back empty in the app, the fallback master
+link answered 404 in ExoPlayer ("No Links Found"), and the download
+folder files answered 403/429.
+
+Root cause: `/api/s/21/...` is gated by the site's pass.js token
+(`&g=<token>`, minted by the script at `/api/s/21/pass.js` from browser
+fingerprint reads). The browser sends it always; the plugin sent a bare
+`?v=3`, which this network answers 404. Reproduced the token byte-exact
+in Node (HAR token) and against fresh per-request scripts (the script
+is regenerated with new constants/props each fetch - stubs need
+document.nodeType, childNodes, nodeName, video canPlayType/tagName,
+navigator.userAgent, typeof setTimeout).
+
+Fix: `CnoGate` mirrors the site flow - fetch pass.js (pass.txt as the
+middle attempt), evaluate it in Rhino against browser stubs, validate
+the token shape `^[0-9a-z]{6,8}\.[\w-]{12}\.[\w-]{16}$`, cache 9 min,
+fall back to the site's own `g=x-<err>` value. The gated master is then
+parsed and variant URLs are emitted directly, so the player never has
+to load the gated master itself.
+
+Scope trim per request: only the self-hosted Server 21 HLS source
+(detail `sources` entries with kind=hls and own=true; TV details have
+no sources list and use the same endpoints). External embeds
+(Player 1/2) and the third-party download folder (403/429 on device)
+are no longer emitted. Titles with sources but no own HLS now return
+no links instead of a dead one.
+
+Verified: 15 JVM unit tests (incl. HAR gate fixture reproducing the
+HAR token under Rhino), plus a temporary live JVM test - fresh
+pass.js fetch -> Rhino token -> gated movie + tv masters -> variants
+parsed - removed after passing. `:Cno:make` green.
