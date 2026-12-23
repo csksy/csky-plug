@@ -165,3 +165,34 @@ m3u8/mp4 interception (for JS-rendered mirrors such as `bysejikuar.com`).
 Every step of every source logs under `Kdesa` with `[Source]` tags —
 request URLs, HTTP codes, parsed counts, embed URLs, m3u8s — so failures
 are traceable in logcat.
+
+
+---
+
+## Cno (cno.to) plugin - v2 audit against fresh HAR (2026-12-24)
+
+Existing v1 plugin re-verified end to end against a new Chrome HAR
+(401 entries, 114 to cno.to) and live requests, then hardened:
+
+- HAR decoded fully (REA `inspect_web_network_capture`, 401/401 records).
+  Session path: `/api/home`, `/api/movie/{id}`, `/api/tv/{id}`,
+  `/api/s/21/movie/{id}?v=3&g=<pass.js token>`, `/api/subs/list/...`,
+  `/api/downloads/...`, segments on `v.starlantern.top` /
+  `v.rentasolarpanel.top` mirror hosts.
+- Live-verified 3 rounds (Python urllib, Chrome UA): home, search
+  (`/api/search?q=&page=`), movie, tv, tv season, `s/21` movie + tv
+  (with and without the `&g=` gate token - both answers identical),
+  subs list (337 files) + `.vtt` file fetch, downloads folder listing
+  (movie + per-season TV folders with `S01E..` tags), variant
+  `index.m3u8` + init segment. All HTTP 200.
+- Changes: pure parsing extracted to `CnoParse` (master playlist
+  variants, quality buckets incl. 1440p, payload parts, folder listing,
+  episode filter with season-pack fallback, subtitle lang tags, TMDB
+  images); new "Trending Now" shelf from `/api/home` hero; main-page
+  paging guard.
+- JVM unit tests added (`CnoParseTest`, 13 tests) against bodies
+  recorded in the HAR: playlist parsing, quality mapping, recorded
+  movie/tv/home/subs JSON mapping onto the plugin models, folder
+  parsing, URL builders. `:Cno:testDebugUnitTest` green;
+  `:Cno:make` produces `Cno.cs3` (manifest v2 + dex).
+- Direct requests only - no local proxy involved anywhere.
