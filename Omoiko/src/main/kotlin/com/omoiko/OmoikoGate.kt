@@ -74,6 +74,7 @@ object OmoikoGate {
     }
 
     private fun save(cookies: String, ua: String) {
+        Log.d(TAG, "pass captured")
         cachedCookies = cookies
         cachedUa = ua
         loaded = true
