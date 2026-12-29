@@ -29,51 +29,65 @@ private const val TAG = "Omoiko"
 
 object OmoikoGate {
 
-    private const val KEY_HVX = "OMOIKO_HVX"
+    private const val KEY_COOKIES = "OMOIKO_COOKIES"
     private const val KEY_UA = "OMOIKO_HVX_UA"
     private const val TIMEOUT_MS = 180000L
 
     private val mutex = Mutex()
 
     @Volatile
-    private var cachedHvx: String? = null
+    private var cachedCookies: String? = null
 
     @Volatile
     private var cachedUa: String? = null
 
+    @Volatile
+    private var loaded = false
+
     private fun loadStored() {
-        if (cachedHvx != null) return
+        if (loaded) return
+        loaded = true
         try {
-            cachedHvx = CloudStreamApp.getKey<String>(KEY_HVX)
+            cachedCookies = CloudStreamApp.getKey<String>(KEY_COOKIES)
             cachedUa = CloudStreamApp.getKey<String>(KEY_UA)
         } catch (_: Exception) {
         }
     }
 
-    fun hvxValue(): String? {
+    fun cookieMap(): Map<String, String> {
         loadStored()
-        val value = cachedHvx?.toLongOrNull() ?: return null
-        return cachedHvx?.takeIf { value - System.currentTimeMillis() / 1000 > 1200 }
+        val raw = cachedCookies ?: return emptyMap()
+        val hvx = Regex("(?:^|;\\s*)hvx=(\\d+)").find(raw)?.groupValues?.get(1)?.toLongOrNull() ?: return emptyMap()
+        if (hvx - System.currentTimeMillis() / 1000 <= 1200) return emptyMap()
+        if (!raw.contains("hv=")) return emptyMap()
+        return raw.split(";").mapNotNull { part ->
+            val idx = part.indexOf('=')
+            if (idx <= 0) null else part.substring(0, idx).trim() to part.substring(idx + 1).trim()
+        }.toMap()
     }
 
-    fun hvxCookie(): String? = hvxValue()?.let { "hvx=$it" }
+    fun hasPass(): Boolean = cookieMap().isNotEmpty()
 
-    fun userAgent(): String = cachedUa?.takeIf { it.isNotBlank() } ?: OMOIKO_UA
+    fun userAgent(): String {
+        loadStored()
+        return cachedUa?.takeIf { it.isNotBlank() } ?: OMOIKO_UA
+    }
 
-    private fun save(hvx: String, ua: String) {
-        cachedHvx = hvx
+    private fun save(cookies: String, ua: String) {
+        cachedCookies = cookies
         cachedUa = ua
+        loaded = true
         try {
-            CloudStreamApp.setKey(KEY_HVX, hvx)
+            CloudStreamApp.setKey(KEY_COOKIES, cookies)
             CloudStreamApp.setKey(KEY_UA, ua)
         } catch (_: Exception) {
         }
     }
 
     suspend fun solve(code: String, epCode: String): Boolean {
-        if (hvxValue() != null) return true
+        if (hasPass()) return true
         return mutex.withLock {
-            if (hvxValue() != null) return@withLock true
+            if (hasPass()) return@withLock true
             val activity = CommonActivity.activity as? AppCompatActivity ?: return@withLock false
             withContext(Dispatchers.Main) {
                 showSolver(activity, code, epCode)
@@ -111,9 +125,9 @@ object OmoikoGate {
                     try {
                         CookieManager.getInstance().flush()
                         val cookie = CookieManager.getInstance().getCookie(OMOIKO_BASE) ?: ""
-                        val hvx = Regex("(?:^|;\\s*)hvx=(\\d+)").find(cookie)?.groupValues?.get(1)
-                        if (hvx != null && hvx.toLong() - System.currentTimeMillis() / 1000 > 1200) {
-                            save(hvx, webView?.settings?.userAgentString ?: OMOIKO_UA)
+                        val hvx = Regex("(?:^|;\\s*)hvx=(\\d+)").find(cookie)?.groupValues?.get(1)?.toLongOrNull()
+                        if (hvx != null && hvx - System.currentTimeMillis() / 1000 > 1200 && cookie.contains("hv=")) {
+                            save(cookie, webView?.settings?.userAgentString ?: OMOIKO_UA)
                             finish(true)
                             return
                         }
@@ -150,7 +164,6 @@ object OmoikoGate {
                 val wv = WebView(activity).apply {
                     settings.javaScriptEnabled = true
                     settings.domStorageEnabled = true
-                    settings.userAgentString = OMOIKO_UA
                     CookieManager.getInstance().setAcceptCookie(true)
                     CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                     webChromeClient = WebChromeClient()

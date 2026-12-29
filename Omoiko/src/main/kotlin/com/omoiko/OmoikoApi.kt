@@ -201,12 +201,10 @@ object OmoikoApi {
     suspend fun stream(code: String, epCode: String, lang: String): OmoikoStream? {
         val url = "$OMOIKO_BASE/api/stream/$code/$epCode/$lang?at=0"
         val referer = "$OMOIKO_BASE/title/$code?ep=$epCode"
-        val headers = omoikoHeaders(referer).toMutableMap()
-        OmoikoGate.hvxCookie()?.let { headers["Cookie"] = it }
         var body: String? = null
         var code200 = false
         try {
-            val res = app.get(url, headers = headers, timeout = 30L)
+            val res = app.get(url, headers = streamHeaders(referer), cookies = OmoikoGate.cookieMap(), timeout = 30L)
             if (res.code == 200) {
                 body = res.text
                 code200 = true
@@ -216,10 +214,8 @@ object OmoikoApi {
         }
         if (!code200) {
             if (!OmoikoGate.solve(code, epCode)) return null
-            val retryHeaders = omoikoHeaders(referer).toMutableMap()
-            OmoikoGate.hvxCookie()?.let { retryHeaders["Cookie"] = it }
             body = try {
-                val res = app.get(url, headers = retryHeaders, timeout = 30L)
+                val res = app.get(url, headers = streamHeaders(referer), cookies = OmoikoGate.cookieMap(), timeout = 30L)
                 if (res.code == 200) res.text else null
             } catch (e: Exception) {
                 Log.d(TAG, "stream retry: ${e.message}")
@@ -228,6 +224,9 @@ object OmoikoApi {
         }
         return parseOrNull(body)
     }
+
+    private fun streamHeaders(referer: String): Map<String, String> =
+        omoikoHeaders(referer) + mapOf("User-Agent" to OmoikoGate.userAgent())
 
     fun streamUrl(path: String): String =
         if (path.startsWith("http")) path else "$OMOIKO_BASE$path"
