@@ -13,8 +13,8 @@ import android.webkit.WebViewClient
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
-import androidx.appcompat.app.AlertDialog
-import androidx.appcompat.app.AppCompatActivity
+import android.app.Activity
+import android.app.AlertDialog
 import com.lagradost.api.Log
 import com.lagradost.cloudstream3.CloudStreamApp
 import com.lagradost.cloudstream3.CommonActivity
@@ -89,7 +89,7 @@ object OmoikoGate {
         if (hasPass()) return true
         return mutex.withLock {
             if (hasPass()) return@withLock true
-            val activity = CommonActivity.activity as? AppCompatActivity ?: return@withLock false
+            val activity = CommonActivity.activity ?: return@withLock false
             withContext(Dispatchers.Main) {
                 showSolver(activity, code, epCode)
             }
@@ -97,7 +97,7 @@ object OmoikoGate {
     }
 
     @SuppressLint("SetJavaScriptEnabled")
-    private suspend fun showSolver(activity: AppCompatActivity, code: String, epCode: String): Boolean {
+    private suspend fun showSolver(activity: Activity, code: String, epCode: String): Boolean {
         return suspendCancellableCoroutine { cont ->
             val handler = Handler(Looper.getMainLooper())
             var webView: WebView? = null
@@ -108,6 +108,7 @@ object OmoikoGate {
             fun finish(ok: Boolean) {
                 if (done) return
                 done = true
+                Log.d(TAG, "solve result=$ok")
                 handler.removeCallbacksAndMessages(null)
                 try {
                     webView?.destroy()
@@ -171,11 +172,16 @@ object OmoikoGate {
                     webViewClient = object : WebViewClient() {
                         override fun onPageFinished(view: WebView?, url: String?) {
                             container.removeView(progress)
+                            view?.evaluateJavascript(
+                                "document.querySelector('.hcheck')?.scrollIntoView({block:'center'});",
+                                null
+                            )
                         }
                     }
                 }
                 webView = wv
-                container.addView(wv, LinearLayout.LayoutParams(-1, -1))
+                val webHeight = (activity.resources.displayMetrics.heightPixels * 0.65f).toInt()
+                container.addView(wv, LinearLayout.LayoutParams(-1, webHeight))
                 val dlg = AlertDialog.Builder(activity)
                     .setView(container)
                     .setNegativeButton("Cancel") { _, _ -> finish(false) }
@@ -185,6 +191,10 @@ object OmoikoGate {
                 dialog?.setOnDismissListener { if (!done) finish(false) }
                 wv.loadUrl("$OMOIKO_BASE/title/$code?ep=$epCode")
                 dialog.show()
+                dialog.window?.setLayout(
+                    (activity.resources.displayMetrics.widthPixels * 0.95f).toInt(),
+                    android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+                )
                 handler.postDelayed(poll, 1000L)
             } catch (e: Exception) {
                 Log.d(TAG, "solver: ${e.message}")

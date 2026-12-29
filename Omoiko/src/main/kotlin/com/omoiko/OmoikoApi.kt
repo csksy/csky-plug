@@ -208,6 +208,8 @@ object OmoikoApi {
             if (res.code == 200) {
                 body = res.text
                 code200 = true
+            } else {
+                Log.d(TAG, "stream $lang code=${res.code}")
             }
         } catch (e: Exception) {
             Log.d(TAG, "stream: ${e.message}")
