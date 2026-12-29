@@ -96,6 +96,7 @@ class JustPlay : MainAPI() {
 
         val sites = listOf(
             SiteRow("netnaija", "NetNaija", "Direct mp4 streams"),
+            SiteRow("vidfast", "VidFast", "vRapid and vBlaze servers"),
             SiteRow("vegamovies", "VegaMovies", "Dual audio movies and series"),
             SiteRow("hdhub4u", "HDHub4u", "Movies and series"),
             SiteRow("4khdhub", "4KHDHub", "UHD movies and packs"),
@@ -572,6 +573,7 @@ class JustPlay : MainAPI() {
         val allSites = listOf(
             SiteEntry("cno") { r, s, c -> CnoSite.invoke(r, s, c) },
             SiteEntry("netnaija") { r, s, c -> NetNaijaSite.invoke(r, s, c) },
+            SiteEntry("vidfast") { r, s, c -> VidfastSite.invoke(r, s, c) },
             SiteEntry("vegamovies") { r, s, c -> VegaMoviesSite.invoke(r, s, c) },
             SiteEntry("hdhub4u") { r, s, c -> HdHub4uSite.invoke(r, s, c) },
             SiteEntry("4khdhub") { r, s, c -> FourKhdHubSite.invoke(r, s, c) },
