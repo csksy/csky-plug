@@ -75,7 +75,7 @@ class JustPlay : MainAPI() {
 
         private const val SITE_BUDGET_MS = 90_000L
 
-        private const val FIRST_RELEASE_MS = 2_500L
+        private const val FIRST_RELEASE_MS = 1_000L
         private const val RELEASE_BEAT_MS = 1_000L
 
         private fun widenClient() {
@@ -149,9 +149,9 @@ class JustPlay : MainAPI() {
         }
 
         fun siteConcurrency(): Int = try {
-            (CloudStreamApp.getKey<Int>(KEY_CONCURRENCY) ?: 15).coerceIn(6, 40)
+            (CloudStreamApp.getKey<Int>(KEY_CONCURRENCY) ?: 20).coerceIn(6, 40)
         } catch (_: Exception) {
-            15
+            20
         }
 
         fun setConcurrency(value: Int) {

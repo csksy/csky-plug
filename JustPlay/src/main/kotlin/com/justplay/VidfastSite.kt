@@ -16,6 +16,8 @@ import com.lagradost.cloudstream3.utils.ExtractorLinkType
 import com.lagradost.cloudstream3.utils.M3u8Helper
 import com.lagradost.cloudstream3.utils.newExtractorLink
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import kotlin.coroutines.resume
@@ -195,56 +197,68 @@ internal object VidfastSite {
 
             val season = res.season
             val episode = res.episode
-            for (server in servers) {
-                val playerUrl = if (season != null && episode != null) {
-                    "$PLAYER/tv/$tmdbId/$season/$episode?server=$server"
-                } else {
-                    "$PLAYER/movie/$tmdbId?server=$server"
-                }
-                val (masterUrl, capturedHeaders) = loadMaster(playerUrl) ?: continue
-                val headers = mutableMapOf(
-                    "User-Agent" to UA,
-                    "Origin" to PLAYER,
-                    "Referer" to "$PLAYER/"
-                )
-                capturedHeaders.forEach { (k, v) ->
-                    if (k.equals("User-Agent", true) || k.equals("Origin", true) || k.equals("Referer", true)) {
-                        headers[k] = v
-                    }
-                }
-                val links = try {
-                    M3u8Helper.generateM3u8(
-                        "VidFast $server",
-                        masterUrl,
-                        "$PLAYER/",
-                        headers = headers
-                    )
-                } catch (_: Exception) {
-                    emptyList()
-                }
-                if (links.isEmpty()) {
-                    callback(
-                        newExtractorLink("[VidFast]", "[VidFast] - $server", masterUrl, ExtractorLinkType.M3U8) {
-                            this.referer = "$PLAYER/"
-                            this.headers = headers
+            coroutineScope {
+                servers.map { server ->
+                    async {
+                        val playerUrl = if (season != null && episode != null) {
+                            "$PLAYER/tv/$tmdbId/$season/$episode?server=$server"
+                        } else {
+                            "$PLAYER/movie/$tmdbId?server=$server"
                         }
-                    )
-                } else {
-                    for (link in links) {
-                        callback(
-                            newExtractorLink(
-                                "[VidFast]",
-                                PlayLabels.buildLabel("vidfast", server, link.name),
-                                link.url,
-                                link.type
-                            ) {
-                                this.referer = link.referer
-                                this.headers = headers
-                                this.quality = link.quality
-                            }
+                        val (masterUrl, capturedHeaders) = loadMaster(playerUrl) ?: return@async
+                        val headers = mutableMapOf(
+                            "User-Agent" to UA,
+                            "Origin" to PLAYER,
+                            "Referer" to "$PLAYER/"
                         )
+                        capturedHeaders.forEach { (k, v) ->
+                            if (k.equals("User-Agent", true) || k.equals("Origin", true) || k.equals("Referer", true)) {
+                                headers[k] = v
+                            }
+                        }
+                        val links = try {
+                            M3u8Helper.generateM3u8(
+                                "VidFast $server",
+                                masterUrl,
+                                "$PLAYER/",
+                                headers = headers
+                            )
+                        } catch (_: Exception) {
+                            emptyList()
+                        }
+                        fun shortName(quality: Int): String {
+                            val label = when {
+                                quality >= 2000 -> "2160p"
+                                quality > 0 -> "${quality}p"
+                                else -> ""
+                            }
+                            return if (label.isBlank()) "[VidFast] - $server" else "[VidFast] - $server · $label"
+                        }
+                        if (links.isEmpty()) {
+                            callback(
+                                newExtractorLink("[VidFast]", shortName(0), masterUrl, ExtractorLinkType.M3U8) {
+                                    this.referer = "$PLAYER/"
+                                    this.headers = headers
+                                }
+                            )
+                        } else {
+                            for (link in links) {
+                                callback(
+                                    newExtractorLink(
+                                        "[VidFast]",
+                                        shortName(link.quality),
+                                        link.url,
+                                        link.type
+                                    ) {
+                                        this.referer = link.referer
+                                        this.headers = headers
+                                        this.quality = link.quality
+                                    }
+                                )
+                            }
+                        }
                     }
-                }
+                }.forEach { it.await() }
             }
 
             for (sub in wyzieSubtitles(res)) {
