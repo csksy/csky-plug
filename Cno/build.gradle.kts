@@ -15,7 +15,7 @@ configurations.configureEach {
 
 cloudstream {
     description = "Cno - Movies and TV shows with HLS streams, subtitles and downloads"
-    authors = listOf("KSHITIJ8473")
+    authors = listOf("csksy")
     status = 1
     tvTypes = listOf("Movie", "TvSeries", "Anime", "AnimeMovie")
     language = "en"

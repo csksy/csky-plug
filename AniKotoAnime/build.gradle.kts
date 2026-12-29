@@ -2,7 +2,7 @@ version = 14
 
 cloudstream {
     description = "AniKoto Anime - Watch Anime Sub & Dub in HD"
-    authors = listOf("KSHITIJ8473")
+    authors = listOf("csksy")
     status = 1
     tvTypes = listOf("Anime", "AnimeMovie", "OVA")
     language = "en"

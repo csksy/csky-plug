@@ -15,7 +15,7 @@ configurations.configureEach {
 
 cloudstream {
     description = "Omoiko - Anime with sub, dub and hardsub HLS streams and multi-language subtitles"
-    authors = listOf("KSHITIJ8473")
+    authors = listOf("csksy")
     status = 1
     tvTypes = listOf("Anime", "AnimeMovie", "OVA", "Movie", "TvSeries")
     language = "en"

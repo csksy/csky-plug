@@ -16,7 +16,7 @@ configurations.configureEach {
 
 cloudstream {
     description = "BikiniFlix - Movies, TV Shows & Anime with multi-audio and subtitles"
-    authors = listOf("KSHITIJ8473")
+    authors = listOf("csksy")
     status = 1
     tvTypes = listOf("Movie", "TvSeries", "Anime")
     language = "en"

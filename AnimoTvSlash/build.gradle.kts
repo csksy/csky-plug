@@ -13,7 +13,7 @@ dependencies {
 cloudstream {
     language = "en"
     description = "Watch Anime Online Free in HD (Sub & Dub)"
-    authors = listOf("KSHITIJ8473")
+    authors = listOf("csksy")
 
     status = 1
     tvTypes = listOf(

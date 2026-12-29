@@ -6,7 +6,7 @@ dependencies {
 
 cloudstream {
     description = "AnimeCube - Donghua series and movies with sub and dub"
-    authors = listOf("KSHITIJ8473")
+    authors = listOf("csksy")
     status = 1
     tvTypes = listOf("Anime", "AnimeMovie", "Movie")
     language = "en"

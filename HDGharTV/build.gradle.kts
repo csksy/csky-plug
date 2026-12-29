@@ -13,7 +13,7 @@ dependencies {
 cloudstream {
     language = "hi"
     description = "Movies & Series with Multi-Audio (Hindi, English, Tamil, Telugu, etc.)"
-    authors = listOf("KSHITIJ8473")
+    authors = listOf("csksy")
 
     status = 1
     tvTypes = listOf(

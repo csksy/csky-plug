@@ -6,7 +6,7 @@ dependencies {
 
 cloudstream {
     description = "SweetFox - Movies, TV shows and anime with multi-audio and subtitles"
-    authors = listOf("KSHITIJ8473")
+    authors = listOf("csksy")
     status = 1
     tvTypes = listOf("Movie", "TvSeries", "Anime", "AnimeMovie")
     language = "en"

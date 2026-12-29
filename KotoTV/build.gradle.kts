@@ -6,7 +6,7 @@ dependencies {
 
 cloudstream {
     description = "Koto TV - Watch anime sub & dub in HD"
-    authors = listOf("KSHITIJ8473")
+    authors = listOf("csksy")
     status = 1
     tvTypes = listOf("Anime", "AnimeMovie", "OVA")
     language = "en"

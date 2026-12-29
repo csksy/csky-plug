@@ -7,7 +7,7 @@ dependencies {
 
 cloudstream {
     description = "AnimeStream - anime series and movies with sub and dub audio"
-    authors = listOf("KSHITIJ8473")
+    authors = listOf("csksy")
     status = 1
     tvTypes = listOf("Anime", "AnimeMovie")
     language = "en"

@@ -12,7 +12,7 @@ dependencies {
 
 cloudstream {
     description = "Movies, series and live sports from multiple sources all in one collection of best sources with stream and download support "
-    authors = listOf("KSHITIJ8473")
+    authors = listOf("csksy")
     status = 1
     tvTypes = listOf("Movie", "TvSeries")
     language = "en"

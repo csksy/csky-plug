@@ -45,7 +45,7 @@ subprojects {
 
     cloudstream {
         setRepo(System.getenv("GITHUB_REPOSITORY")?.let { "https://github.com/$it" } ?: "https://github.com/csksy/csky-plug")
-        authors = listOf("KSHITIJ8473")
+        authors = listOf("csksy")
     }
 
     android {
