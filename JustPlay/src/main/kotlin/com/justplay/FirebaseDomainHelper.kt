@@ -4,7 +4,11 @@ import com.lagradost.cloudstream3.app
 import com.lagradost.cloudstream3.utils.AppUtils.parseJson
 
 object FirebaseDomainHelper {
-    private const val URL = "https://cloudstreampluginhelper-default-rtdb.firebaseio.com/.json"
+    private val URLS = listOf(
+        "https://cdn.statically.io/gh/phisher98/TVVVV/main/domains.json",
+        "https://raw.githubusercontent.com/phisher98/TVVVV/refs/heads/main/domains.json",
+        "https://cdn.jsdelivr.net/gh/phisher98/TVVVV@main/domains.json"
+    )
     private const val CACHE_TTL_MS = 5 * 60 * 1000L
 
     @Volatile
@@ -16,23 +20,36 @@ object FirebaseDomainHelper {
     @Volatile
     private var everLoadedSuccessfully: Boolean = false
 
+    @Volatile
+    private var lastFailTime: Long = 0L
+
     private suspend fun load(force: Boolean = false) {
         val now = System.currentTimeMillis()
         if (!force && everLoadedSuccessfully && now - lastLoadTime < CACHE_TTL_MS) return
-        try {
-            val response = app.get(URL, timeout = 5L).text
-            val parsed = parseJson<Map<String, String>>(response)
-            domains = parsed.filterValues { it.isNotBlank() }
-                .mapValues { it.value.trim().trim('"', '\'').trim().trimEnd('/') }
-            lastLoadTime = now
-            everLoadedSuccessfully = true
-        } catch (_: Exception) {
-            lastLoadTime = now
+        if (!force && !everLoadedSuccessfully && lastFailTime > 0L && now - lastFailTime < 30_000L) return
+        for (url in URLS) {
+            try {
+                val parsed = parseJson<Map<String, String>>(app.get(url, timeout = 5L).text)
+                val cleaned = parsed.filterValues { it.isNotBlank() }
+                    .mapValues { it.value.trim().trim('"', '\'').trim().trimEnd('/') }
+                if (cleaned.isEmpty()) continue
+                domains = cleaned
+                lastLoadTime = now
+                everLoadedSuccessfully = true
+                return
+            } catch (_: Exception) {
+            }
         }
+        lastFailTime = now
     }
 
     suspend fun getDomain(key: String): String? {
         load()
         return domains[key] ?: domains["${key}_url"] ?: domains["${key}_domain"]
+    }
+
+    fun invalidate() {
+        lastLoadTime = 0L
+        lastFailTime = 0L
     }
 }
