@@ -19,7 +19,6 @@ import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.StateListDrawable
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
-import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
@@ -142,61 +141,6 @@ object JustPlaySettings {
             }
         }
         return null
-    }
-
-    private fun focusableScroll(ctx: Context): ScrollView = ScrollView(ctx).apply {
-        descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
-        isFocusableInTouchMode = false
-        setOnKeyListener { _, keyCode, event ->
-            if (event.action == KeyEvent.ACTION_DOWN) {
-                when (keyCode) {
-                    KeyEvent.KEYCODE_DPAD_UP -> {
-                        val focused = findFocus()
-                        if (focused == null || focused == this) {
-                            if (canScrollVertically(-1)) {
-                                smoothScrollBy(0, -height / 2)
-                                true
-                            } else false
-                        } else false
-                    }
-                    KeyEvent.KEYCODE_DPAD_DOWN -> {
-                        val focused = findFocus()
-                        if (focused == null || focused == this) {
-                            if (canScrollVertically(1)) {
-                                smoothScrollBy(0, height / 2)
-                                true
-                            } else false
-                        } else false
-                    }
-                    else -> false
-                }
-            } else false
-        }
-    }
-
-    private fun View.clickOnCenterKey(tv: Boolean) {
-        if (!tv) return
-        setOnKeyListener { _, keyCode, event ->
-            if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER ||
-                keyCode == KeyEvent.KEYCODE_ENTER ||
-                keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
-            ) {
-                when (event.action) {
-                    KeyEvent.ACTION_DOWN -> {
-                        if (isEnabled) {
-                            animate().scaleX(0.97f).scaleY(0.97f).setDuration(90).start()
-                        }
-                        true
-                    }
-                    KeyEvent.ACTION_UP -> {
-                        animate().scaleX(1f).scaleY(1f).setDuration(130).start()
-                        if (isEnabled) performClick()
-                        true
-                    }
-                    else -> true
-                }
-            } else false
-        }
     }
 
     private fun AlertDialog.applyTvFocus(tv: Boolean, focusNegative: Boolean) {
@@ -411,7 +355,6 @@ object JustPlaySettings {
             }
         }
         row.setOnClickListener { onClick() }
-        row.clickOnCenterKey(tv)
         return row
     }
 
@@ -475,7 +418,6 @@ object JustPlaySettings {
             sw.isFocusable = false
             sw.isFocusableInTouchMode = false
             sw.isClickable = false
-            row.clickOnCenterKey(true)
         }
         return row to sw
     }
@@ -524,7 +466,7 @@ object JustPlaySettings {
         }
         root.addView(sub)
 
-        val scroll = if (tv) focusableScroll(ctx) else ScrollView(ctx)
+        val scroll = ScrollView(ctx)
         val bodyRoot = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
         scroll.addView(bodyRoot)
         root.addView(scroll, LinearLayout.LayoutParams(
@@ -549,7 +491,6 @@ object JustPlaySettings {
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 52)
             ).apply { topMargin = dp(ctx, 16) }
             setOnClickListener { dlg.dismiss() }
-            clickOnCenterKey(tv)
         }
         root.addView(close)
 
@@ -597,7 +538,6 @@ object JustPlaySettings {
             ).apply { topMargin = dp(ctx, 12) }
             setPadding(0, dp(ctx, 15), 0, dp(ctx, 15))
             setOnClickListener { onSave() }
-            clickOnCenterKey(tv)
         }
 
     private fun confirmRestart(ctx: Context, message: String) {
@@ -727,7 +667,6 @@ object JustPlaySettings {
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 52)
             ).apply { topMargin = dp(ctx, 24) }
             setOnClickListener { dlg.dismiss() }
-            clickOnCenterKey(tv)
         }
         root.addView(close)
 
@@ -949,7 +888,6 @@ object JustPlaySettings {
                         ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
                     ).apply { leftMargin = dp(ctx, 8) }
                     setOnClickListener { onClick() }
-                    clickOnCenterKey(tv)
                 }
 
             stepRow.addView(stepButton("-") {
@@ -989,7 +927,6 @@ object JustPlaySettings {
                     JustPlay.setConcurrency(value)
                     Toast.makeText(ctx, "Concurrency saved", Toast.LENGTH_SHORT).show()
                 }
-                clickOnCenterKey(tv)
             })
 
             body.addView(TextView(ctx).apply {
@@ -1060,7 +997,6 @@ object JustPlaySettings {
                 listOf(bottomChip, topChip).forEach { chip ->
                     makeFocusableOnTv(chip, true)
                     chip.setOnFocusChangeListener { _, _ -> renderChips() }
-                    chip.clickOnCenterKey(true)
                 }
             }
             renderChips()
@@ -1246,7 +1182,6 @@ object JustPlaySettings {
                     performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                     onMove(step)
                 }
-                clickOnCenterKey(tv)
             }
         val moveGroup = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
@@ -1281,7 +1216,6 @@ object JustPlaySettings {
                 background = cellFocusBackground(ctx)
                 setPadding(dp(ctx, 6), dp(ctx, 6), dp(ctx, 6), dp(ctx, 6))
                 setOnClickListener { sw.toggle() }
-                clickOnCenterKey(true)
                 makeFocusableOnTv(this, true)
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
@@ -1342,7 +1276,6 @@ object JustPlaySettings {
             minHeight = 0; minWidth = 0
             makeFocusableOnTv(this, tv)
             setOnClickListener { onClick() }
-            clickOnCenterKey(tv)
         })
         return row
     }

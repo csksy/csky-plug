@@ -1002,12 +1002,14 @@ class RaghavAnime : MainAPI() {
                         }
                     } catch (e: Throwable) {
                         if (e is CancellationException) throw e
+                        Log.d(TAG, "title fallback failed: ${e.javaClass.simpleName}")
                     }
                 }
                 found
             }
         } catch (e: Throwable) {
             if (e is CancellationException) throw e
+            Log.d(TAG, "title search failed: ${e.javaClass.simpleName}")
             null
         }
     }

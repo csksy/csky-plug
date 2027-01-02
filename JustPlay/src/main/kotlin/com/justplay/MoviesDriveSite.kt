@@ -17,7 +17,7 @@ import org.jsoup.nodes.Element
 internal object MoviesDriveSite {
     private const val DEFAULT_DOMAIN = "https://new3.moviesdrive.cyou"
     private const val DOMAIN_REGISTRY =
-        "https://raw.githubusercontent.com/phisher98/TVVVV/refs/heads/main/domains.json"
+        "https://raw.githubusercontent.com/KSHITIJ8473/plugin-domains/main/domains.json"
 
     private val driveLink = Regex("hubcloud|gdflix|gdlink|vcloud", RegexOption.IGNORE_CASE)
     private val packText = Regex("""(?i)\b(zip|rar|7z|batch)\b""")

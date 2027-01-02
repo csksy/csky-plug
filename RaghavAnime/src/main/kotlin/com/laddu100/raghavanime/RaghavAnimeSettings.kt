@@ -21,7 +21,6 @@ import android.graphics.drawable.StateListDrawable
 import android.text.InputType
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
-import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
@@ -169,61 +168,6 @@ object RaghavAnimeSettings {
             }
         }
         return null
-    }
-
-    private fun focusableScroll(ctx: Context): ScrollView = ScrollView(ctx).apply {
-        descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
-        isFocusableInTouchMode = false
-        setOnKeyListener { _, keyCode, event ->
-            if (event.action == KeyEvent.ACTION_DOWN) {
-                when (keyCode) {
-                    KeyEvent.KEYCODE_DPAD_UP -> {
-                        val focused = findFocus()
-                        if (focused == null || focused == this) {
-                            if (canScrollVertically(-1)) {
-                                smoothScrollBy(0, -height / 2)
-                                true
-                            } else false
-                        } else false
-                    }
-                    KeyEvent.KEYCODE_DPAD_DOWN -> {
-                        val focused = findFocus()
-                        if (focused == null || focused == this) {
-                            if (canScrollVertically(1)) {
-                                smoothScrollBy(0, height / 2)
-                                true
-                            } else false
-                        } else false
-                    }
-                    else -> false
-                }
-            } else false
-        }
-    }
-
-    private fun View.clickOnCenterKey(tv: Boolean) {
-        if (!tv) return
-        setOnKeyListener { _, keyCode, event ->
-            if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER ||
-                keyCode == KeyEvent.KEYCODE_ENTER ||
-                keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
-            ) {
-                when (event.action) {
-                    KeyEvent.ACTION_DOWN -> {
-                        if (isEnabled) {
-                            animate().scaleX(0.97f).scaleY(0.97f).setDuration(90).start()
-                        }
-                        true
-                    }
-                    KeyEvent.ACTION_UP -> {
-                        animate().scaleX(1f).scaleY(1f).setDuration(130).start()
-                        if (isEnabled) performClick()
-                        true
-                    }
-                    else -> true
-                }
-            } else false
-        }
     }
 
     private fun AlertDialog.applyTvFocus(tv: Boolean, focusNegative: Boolean) {
@@ -438,7 +382,6 @@ object RaghavAnimeSettings {
             }
         }
         row.setOnClickListener { onClick() }
-        row.clickOnCenterKey(tv)
         return row
     }
 
@@ -502,7 +445,6 @@ object RaghavAnimeSettings {
             sw.isFocusable = false
             sw.isFocusableInTouchMode = false
             sw.isClickable = false
-            row.clickOnCenterKey(true)
         }
         return row to sw
     }
@@ -534,7 +476,7 @@ object RaghavAnimeSettings {
         }
         root.addView(sub)
 
-        val scroll = if (tv) focusableScroll(ctx) else ScrollView(ctx)
+        val scroll = ScrollView(ctx)
         val bodyRoot = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
         scroll.addView(bodyRoot)
         root.addView(scroll, LinearLayout.LayoutParams(
@@ -559,7 +501,6 @@ object RaghavAnimeSettings {
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 52)
             ).apply { topMargin = dp(ctx, 16) }
             setOnClickListener { dlg.dismiss() }
-            clickOnCenterKey(tv)
         }
         root.addView(close)
 
@@ -680,7 +621,6 @@ object RaghavAnimeSettings {
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 52)
             ).apply { topMargin = dp(ctx, 24) }
             setOnClickListener { dlg.dismiss() }
-            clickOnCenterKey(tv)
         }
         root.addView(close)
 
@@ -739,7 +679,6 @@ object RaghavAnimeSettings {
             ).apply { topMargin = dp(ctx, 12) }
             setPadding(0, dp(ctx, 15), 0, dp(ctx, 15))
             setOnClickListener { onSave() }
-            clickOnCenterKey(tv)
         }
 
     private fun confirmRestart(ctx: Context, message: String) {
@@ -852,28 +791,6 @@ object RaghavAnimeSettings {
                 fieldCard.setOnFocusChangeListener { _, _ -> paintFieldFocus() }
                 templateField.setOnFocusChangeListener { _, _ -> paintFieldFocus() }
                 templateField.setOnClickListener { showKeyboard(templateField) }
-                val centerAndBack: (View, Int, KeyEvent) -> Boolean = { _, keyCode, event ->
-                    when (keyCode) {
-                        KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER,
-                        KeyEvent.KEYCODE_NUMPAD_ENTER -> {
-                            if (event.action == KeyEvent.ACTION_UP) showKeyboard(templateField)
-                            true
-                        }
-                        KeyEvent.KEYCODE_BACK -> {
-                            if (event.action == KeyEvent.ACTION_UP) {
-                                val imm = ctx.getSystemService(Context.INPUT_METHOD_SERVICE)
-                                    as? InputMethodManager
-                                imm?.hideSoftInputFromWindow(
-                                    templateField.windowToken, 0
-                                )
-                            }
-                            true
-                        }
-                        else -> false
-                    }
-                }
-                fieldCard.setOnKeyListener(centerAndBack)
-                templateField.setOnKeyListener(centerAndBack)
             }
 
             class Sample(
@@ -924,6 +841,7 @@ object RaghavAnimeSettings {
                 }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             }
 
+            // guard against a slow load overwriting a newer preview
             var generation = 0
             fun reloadPreview() {
                 val gen = ++generation
@@ -988,21 +906,7 @@ object RaghavAnimeSettings {
                         templateField.setText(url)
                         reloadPreview()
                     }
-                    clickOnCenterKey(tv)
                 })
-            }
-
-            if (tv) {
-                templateField.imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_DONE
-                templateField.setOnEditorActionListener { _, actionId, _ ->
-                    if (actionId == android.view.inputmethod.EditorInfo.IME_ACTION_DONE) {
-                        reloadPreview()
-                        val imm = ctx.getSystemService(Context.INPUT_METHOD_SERVICE)
-                            as? InputMethodManager
-                        imm?.hideSoftInputFromWindow(templateField.windowToken, 0)
-                        true
-                    } else false
-                }
             }
 
             val (posterRow, _) = toggleRow(
@@ -1113,7 +1017,6 @@ object RaghavAnimeSettings {
                         ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
                     ).apply { leftMargin = dp(ctx, 8) }
                     setOnClickListener { onClick() }
-                    clickOnCenterKey(tv)
                 }
 
             stepRow.addView(stepButton("-") {
@@ -1185,7 +1088,6 @@ object RaghavAnimeSettings {
             minHeight = 0; minWidth = 0
             makeFocusableOnTv(this, tv)
             setOnClickListener { onClick() }
-            clickOnCenterKey(tv)
         })
         return row
     }

@@ -372,6 +372,9 @@ internal object NetNaijaSite {
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ) {
+        val logFailure = { stage: String, e: Exception ->
+            Log.d("NetNaija", "$stage failed: ${e.javaClass.simpleName}")
+        }
         try {
             val site = FirebaseDomainHelper.getDomain("justplay_netnaija")
                 ?: FirebaseDomainHelper.getDomain("netnaija")
@@ -678,12 +681,12 @@ internal object NetNaijaSite {
                                             )
                                         }
                                     }
-                                } catch (e: Exception) { Log.d("NetNaija", "caption fetch failed: ${e.javaClass.simpleName}") }
+                                } catch (e: Exception) { logFailure("caption fetch", e) }
                             }
-                        } catch (e: Exception) { Log.d("NetNaija", "dub stream failed: ${e.javaClass.simpleName}") }
+                        } catch (e: Exception) { logFailure("dub stream", e) }
                     }
                 }
             }
-        } catch (e: Exception) { Log.d("NetNaija", "resolve failed: ${e.javaClass.simpleName}") }
+        } catch (e: Exception) { logFailure("resolve", e) }
     }
 }

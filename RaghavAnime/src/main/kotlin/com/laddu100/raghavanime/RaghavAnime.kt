@@ -170,6 +170,7 @@ class RaghavAnime : MainAPI() {
                 dialog.window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
+                Log.d(TAG, "anilist popup failed: ${e.javaClass.simpleName}")
             }
         }
     }
@@ -1131,12 +1132,14 @@ class RaghavAnime : MainAPI() {
                         }
                     } catch (e: Throwable) {
                         if (e is CancellationException) throw e
+                        Log.d(TAG, "title fallback failed: ${e.javaClass.simpleName}")
                     }
                 }
                 found
             }
         } catch (e: Throwable) {
             if (e is CancellationException) throw e
+            Log.d(TAG, "title search failed: ${e.javaClass.simpleName}")
             null
         }
     }
