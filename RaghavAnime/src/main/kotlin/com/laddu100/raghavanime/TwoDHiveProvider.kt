@@ -1,9 +1,9 @@
 package com.laddu100.raghavanime
-import com.lagradost.api.Log
 
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.fasterxml.jackson.databind.JsonNode
 import com.lagradost.cloudstream3.*
+import com.lagradost.cloudstream3.network.WebViewResolver
 import com.lagradost.cloudstream3.utils.*
 import com.lagradost.cloudstream3.newSubtitleFile
 import org.jsoup.Jsoup
@@ -13,6 +13,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.CancellationException
+import com.raghav.donation.DonationManager
 
 class RaghavTwoDHive : MainAPI() {
     override var mainUrl = "https://2dhive.com"
@@ -37,7 +39,7 @@ class RaghavTwoDHive : MainAPI() {
     private suspend fun quickGet(url: String, referer: String? = null): String {
         val headers = mutableMapOf("User-Agent" to userAgent)
         headers["Referer"] = referer ?: "$mainUrl/"
-        return app.get(url = url, headers = headers).text
+        return app.get(url = url, headers = headers, timeout = 15L).text
     }
 
     private fun parseGrid(soup: Document): List<SearchResponse> {
@@ -82,6 +84,7 @@ class RaghavTwoDHive : MainAPI() {
     }
 
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
+        DonationManager.checkAndShow()
         mainUrl = FirebaseDomainHelper.getDomain("twodhive") ?: mainUrl
         val url = if (page > 1) {
             "$mainUrl/?list=${request.data}&page=$page"
@@ -99,7 +102,8 @@ class RaghavTwoDHive : MainAPI() {
         val encodedQuery = URLEncoder.encode(query, "UTF-8")
         val html = quickGet("$mainUrl/?q=$encodedQuery")
         val soup = Jsoup.parse(html)
-        return parseGrid(soup)
+        val results = parseGrid(soup)
+        return results
     }
 
     private fun decodeAstro(node: JsonNode): JsonNode {
@@ -121,7 +125,7 @@ class RaghavTwoDHive : MainAPI() {
         return node
     }
 
-    override suspend fun load(url: String): LoadResponse? {
+    override suspend fun load(url: String): LoadResponse? = coroutineScope {
         mainUrl = FirebaseDomainHelper.getDomain("twodhive") ?: mainUrl
         val malId = url.substringAfter("anime=").substringBefore("&").substringBefore("/").toIntOrNull()
         val html = quickGet(url)
@@ -143,6 +147,21 @@ class RaghavTwoDHive : MainAPI() {
             poster = soup.selectFirst("meta[property=og:image]")?.attr("content")
         }
 
+        val summary = if (malId != null) {
+            async {
+                try {
+                    mapper.readTree(quickGet("$mainUrl/api/anime/summary?malId=$malId"))
+                } catch (e: Exception) {
+                    if (e is CancellationException) throw e
+                    null
+                }
+            }
+        } else null
+
+        val dubProbe = if (malId != null) {
+            async { probeDub(malId) }
+        } else null
+
         var plot = ""
         val summaryLabel = soup.select("p").firstOrNull { it.text().trim() == "Synopsis" }
         if (summaryLabel != null) {
@@ -151,26 +170,19 @@ class RaghavTwoDHive : MainAPI() {
                 plot = summaryP.text().trim()
             }
         }
-        if (plot.isBlank() && malId != null) {
-            try {
-                val apiResp = quickGet("$mainUrl/api/anime/summary?malId=$malId")
-                val apiJson = mapper.readTree(apiResp)
-                plot = apiJson.get("anime")?.get("synopsis")?.asText() ?: ""
-            } catch (e: Exception) { Log.e("RaghavAnime", "2DHive: ${e.message}") }
-        }
 
         val genres = mutableListOf<String>()
         var year: Int? = null
-        if (malId != null) {
-            try {
-                val apiResp = quickGet("$mainUrl/api/anime/summary?malId=$malId")
-                val apiJson = mapper.readTree(apiResp)
-                val genresNode = apiJson.get("anime")?.get("genres")
-                if (genresNode != null && genresNode.isArray) {
-                    genresNode.forEach { g -> genres.add(g.asText()) }
-                }
-                year = apiJson.get("anime")?.get("year")?.asInt()
-            } catch (e: Exception) { Log.e("RaghavAnime", "2DHive: ${e.message}") }
+        val summaryNode = summary?.await()
+        if (summaryNode != null) {
+            if (plot.isBlank()) {
+                plot = summaryNode.get("anime")?.get("synopsis")?.asText() ?: ""
+            }
+            val genresNode = summaryNode.get("anime")?.get("genres")
+            if (genresNode != null && genresNode.isArray) {
+                genresNode.forEach { g -> genres.add(g.asText()) }
+            }
+            year = summaryNode.get("anime")?.get("year")?.asInt()
         }
         if (year == null) {
             soup.select("div, span, p, small").forEach { el ->
@@ -206,7 +218,7 @@ class RaghavTwoDHive : MainAPI() {
                             }
                         }
                     }
-                } catch (e: Exception) { Log.e("RaghavAnime", "2DHive: ${e.message}") }
+                } catch (e: Exception) { if (e is CancellationException) throw e }
             }
         }
 
@@ -232,15 +244,18 @@ class RaghavTwoDHive : MainAPI() {
                 this.posterUrl = ep.posterUrl
             }
         }
-        val dubEpisodes = episodes.map { ep ->
-            newEpisode("${ep.data}|dub") {
-                this.episode = ep.episode
-                this.name = ep.name
-                this.posterUrl = ep.posterUrl
+        val hasDub = dubProbe?.await() == true
+        val dubEpisodes = if (hasDub) {
+            episodes.map { ep ->
+                newEpisode("${ep.data}|dub") {
+                    this.episode = ep.episode
+                    this.name = ep.name
+                    this.posterUrl = ep.posterUrl
+                }
             }
-        }
+        } else emptyList()
 
-        return newAnimeLoadResponse(title, url, TvType.Anime) {
+        return@coroutineScope newAnimeLoadResponse(title, url, TvType.Anime) {
             this.posterUrl = poster
             this.year = year
             this.plot = plot
@@ -250,19 +265,18 @@ class RaghavTwoDHive : MainAPI() {
         }
     }
 
-    private suspend fun getProxyUrl(malId: Int, epNum: Int): String {
-        try {
-            val apiRespText = app.get(
-                url = "$mainUrl/api/hianime?mal_id=$malId&ep_num=$epNum",
-                headers = mapOf("User-Agent" to userAgent, "Referer" to "$mainUrl/")
+    private suspend fun probeDub(malId: Int): Boolean {
+        return try {
+            val html = app.get(
+                "https://megaplay.buzz/stream/mal/$malId/1/dub",
+                headers = mapOf("User-Agent" to userAgent, "Referer" to "$mainUrl/"),
+                timeout = 15L
             ).text
-            val apiJson = mapper.readTree(apiRespText)
-            val m3u8 = apiJson.get("m3u8")?.asText()
-            if (!m3u8.isNullOrEmpty() && m3u8.contains("/m3u8-proxy")) {
-                return m3u8.substringBefore("/m3u8-proxy") + "/m3u8-proxy"
-            }
-        } catch (e: Exception) { Log.e("RaghavAnime", "2DHive: ${e.message}") }
-        return "https://anicloud-hls-proxy.n3779118.workers.dev/m3u8-proxy"
+            val hasDub = html.contains("data-id=") || html.contains("data-realid=")
+            hasDub
+        } catch (e: Exception) {
+            false
+        }
     }
 
     override suspend fun loadLinks(
@@ -280,157 +294,200 @@ class RaghavTwoDHive : MainAPI() {
         val soup = Jsoup.parse(html)
 
         val island = soup.select("astro-island").firstOrNull {
-            it.attr("component-url").contains("MultiServerPlayer", ignoreCase = true)
-        } ?: return@coroutineScope false
+            val cu = it.attr("component-url")
+            cu.contains("EpisodePlayer", ignoreCase = true) || cu.contains("MultiServerPlayer", ignoreCase = true)
+        }
+        val propsStr = island?.attr("props")?.takeIf { it.isNotEmpty() }
+        val decoded = if (propsStr != null) decodeAstro(mapper.readTree(propsStr)) else null
 
-        val propsStr = island.attr("props").takeIf { it.isNotEmpty() } ?: return@coroutineScope false
-
-        val props = mapper.readTree(propsStr)
-        val decoded = decodeAstro(props)
-
-        val malId = decoded.get("animeIdOrName")?.let { node ->
+        val malId = decoded?.get("animeIdOrName")?.let { node ->
             if (node.isNumber) node.asInt() else node.asText().toIntOrNull()
         } ?: epUrl.substringAfter("anime=").substringBefore("&").toIntOrNull()
 
-        val epNum = decoded.get("epNum")?.asInt() ?: 1
-        val serversList = decoded.get("servers")
+        val epNum = decoded?.get("epNum")?.asInt()
+            ?: epUrl.substringAfter("ep_num=").substringBefore("&").toIntOrNull()
+            ?: 1
 
-        val loadedResults = mutableListOf<Deferred<Boolean>>()
+        if (malId == null) return@coroutineScope false
 
-        if (serversList != null && serversList.isArray) {
-            serversList.forEach { serverItem ->
-                val serverName = serverItem.get("server_name")?.asText()?.trim() ?: ""
-                val slug = serverItem.get("slug")?.asText()?.trim() ?: ""
-                val isDub = serverItem.get("dub")?.asBoolean() ?: false
-                val animeName = serverItem.get("anime_name")?.asText()?.trim() ?: ""
+        val results = mutableListOf<Deferred<Boolean>>()
 
-                val mappedServerName = if (serverName.equals("hydrax", ignoreCase = true)) "hadfree" else serverName
-                val isServerDub = isDub || mappedServerName.contains("dub", ignoreCase = true) || animeName.contains("dub", ignoreCase = true)
+        results.add(async {
+            try {
+                resolveMegaPlay(malId, epNum, type, epUrl, subtitleCallback, callback)
+            } catch (e: Exception) {
+                false
+            }
+        })
 
-                if ((type == "dub" && isServerDub) || (type == "sub" && !isServerDub)) {
-                    loadedResults.add(async {
-                        try {
-                            when {
-                                mappedServerName.equals("hadfree", ignoreCase = true) -> {
-                                    val apiResp = app.get(
-                                        url = "$mainUrl/api/hadfree?slug=$slug",
-                                        headers = mapOf("User-Agent" to userAgent, "Referer" to "$mainUrl/")
-                                    ).text
-                                    val streamUrl = mapper.readTree(apiResp).get("streamUrl")?.asText()
-                                    if (!streamUrl.isNullOrEmpty()) {
-                                        callback(
-                                            newExtractorLink("Hadfree", "Hadfree", streamUrl, type = ExtractorLinkType.VIDEO) {
-                                                this.headers = mapOf("User-Agent" to userAgent, "Referer" to "$mainUrl/")
-                                                this.referer = "$mainUrl/"
-                                            }
-                                        )
-                                        true
-                                    } else false
-                                }
-                                mappedServerName.equals("mp4upload", ignoreCase = true) -> {
-                                    loadExtractor("https://www.mp4upload.com/embed-$slug.html", epUrl, subtitleCallback, callback)
-                                }
-                                mappedServerName.equals("meta_media_id", ignoreCase = true) -> {
-                                    loadExtractor("https://www.facebook.com/video/embed?video_id=$slug", epUrl, subtitleCallback, callback)
-                                }
-                                mappedServerName.equals("abyssplayer", ignoreCase = true) -> {
-                                    loadExtractor("https://abyssplayer.com/$slug", epUrl, subtitleCallback, callback)
-                                }
-                                slug.startsWith("http://") || slug.startsWith("https://") -> {
-                                    val encodedSlug = slug.replace(" ", "%20")
-                                    if (encodedSlug.contains(".mp4") || encodedSlug.contains(".m3u8")) {
-                                        callback(
-                                            newExtractorLink(
-                                                mappedServerName.ifEmpty { "Direct" },
-                                                mappedServerName.ifEmpty { "Direct Link" },
-                                                encodedSlug,
-                                                type = if (encodedSlug.contains(".m3u8")) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
-                                            ) {
-                                                this.headers = mapOf("User-Agent" to userAgent, "Referer" to "$mainUrl/")
-                                                this.referer = "$mainUrl/"
-                                            }
-                                        )
-                                        true
-                                    } else {
-                                        loadExtractor(encodedSlug, epUrl, subtitleCallback, callback)
-                                    }
-                                }
-                                else -> false
-                            }
-                        } catch (_: Exception) { false }
-                    })
-                }
+        results.add(async {
+            try {
+                resolveBabaStream(malId, epNum, type, epUrl, callback)
+            } catch (e: Exception) {
+                false
+            }
+        })
+
+        results.awaitAll().any { it }
+    }
+
+    private suspend fun resolveMegaPlay(
+        malId: Int, epNum: Int, type: String, epUrl: String,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        val playerUrl = "https://megaplay.buzz/stream/mal/$malId/$epNum/$type"
+        val stream = MegaPlayHelper.resolveStream(playerUrl, epUrl, "2DHive")
+        if (stream == null) {
+            return false
+        }
+
+        val label = if (type == "dub") "MegaPlay Dub" else "MegaPlay Sub"
+        return MegaPlayHelper.emitLinks(
+            "2DHive", label, stream.m3u8, "https://megaplay.buzz/",
+            stream.subtitles, subtitleCallback, callback, audioType = type
+        )
+    }
+
+    private val babaSolverScript = """
+(function () {
+    if (window.__babaShell) return;
+    window.__babaShell = 1;
+
+    var tries = 0;
+    function poll() {
+        var t = "";
+        try { t = document.title || ""; } catch (e) {}
+        if (t === "video.mp4") { rebuild(); return; }
+        if (t === "Just a moment...") return;
+        if (tries++ < 300) setTimeout(poll, 10);
+    }
+
+    function rebuild() {
+        document.open();
+        document.write(
+            '<!doctype html><html><head><meta charset="utf-8"><title>baba</title>' +
+            '<script src="https://cdn.jsdelivr.net/npm/cap-widget@0.1.57"><\/script>' +
+            '</head><body><script>(' + driver.toString() + ')();<\/script></body></html>'
+        );
+        document.close();
+    }
+
+    function driver() {
+        function b64d(s) {
+            var b = atob(s), u = new Uint8Array(b.length);
+            for (var i = 0; i < b.length; i++) u[i] = b.charCodeAt(i);
+            return u;
+        }
+        function b64e(u) {
+            var s = "";
+            for (var i = 0; i < u.length; i++) s += String.fromCharCode(u[i]);
+            return btoa(s);
+        }
+        var keyPromise = null;
+        function key() {
+            if (!keyPromise) {
+                keyPromise = crypto.subtle.importKey(
+                    "raw", b64d(CFG.pk), { name: "AES-GCM" }, false, ["encrypt", "decrypt"]
+                );
+            }
+            return keyPromise;
+        }
+        async function seal(str) {
+            var iv = crypto.getRandomValues(new Uint8Array(12));
+            var ct = await crypto.subtle.encrypt(
+                { name: "AES-GCM", iv: iv }, await key(), new TextEncoder().encode(str)
+            );
+            var out = new Uint8Array(iv.length + ct.byteLength);
+            out.set(iv, 0);
+            out.set(new Uint8Array(ct), iv.length);
+            return b64e(out);
+        }
+        async function open(b64) {
+            var d = b64d(b64), iv = d.slice(0, 12), ct = d.slice(12);
+            var pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv: iv }, await key(), ct);
+            return new TextDecoder().decode(pt);
+        }
+        async function call(route, payload) {
+            var body = { s: CFG.sid, d: await seal(JSON.stringify(payload)) };
+            var r = await fetch(route, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(body)
+            });
+            if (!r.ok) throw new Error("http " + r.status + " on " + route);
+            return JSON.parse(await open((await r.json()).d));
+        }
+
+        var attempts = 0;
+        async function run() {
+            var html = await (await fetch(location.href, { credentials: "same-origin" })).text();
+            var m = html.match(/var CFG = (\{[^;]+\});/);
+            if (!m) throw new Error("page config missing");
+            window.CFG = JSON.parse(m[1]);
+
+            var r = await call("/api/resolve", { ts: Date.now() });
+
+            if (r.t === "error" && r.m === "verify") {
+                if (!window.Cap) throw new Error("cap widget missing");
+                var solved = await new window.Cap({ apiEndpoint: CFG.cap }).solve();
+                var v = await call("/api/cap-verify", {
+                    ts: Date.now(), token: solved.token, mode: "invisible"
+                });
+                if (v.t !== "ok") throw new Error("cap rejected");
+                r = await call("/api/resolve", { ts: Date.now() });
+            }
+
+            if (!r.u) throw new Error(r.m || "no stream url");
+            var url = new URL(r.u, location.origin).href;
+            if (/\.(m3u8|mp4)([?#]|$)/i.test(url)) {
+                fetch(url, { mode: "no-cors" }).catch(function () {});
+            } else {
+                location.href = url;
             }
         }
 
-        if (malId != null) {
-            loadedResults.add(async {
-                try {
-                    val megaplayUrl = "https://megaplay.buzz/stream/mal/$malId/$epNum/$type"
-                    val playerPageHtml = app.get(megaplayUrl, headers = mapOf("User-Agent" to userAgent, "Referer" to epUrl)).text
-                    val playerPageSoup = Jsoup.parse(playerPageHtml)
-                    val playerId = playerPageSoup.selectFirst("#megaplay-player")?.attr("data-id")
-                        ?: Regex("""data-id=["'](\d+)""").find(playerPageHtml)?.groupValues?.get(1)
-                        ?: playerPageSoup.selectFirst("#megaplay-player")?.attr("data-realid")
-                        ?: Regex("""data-realid=["'](\d+)""").find(playerPageHtml)?.groupValues?.get(1)
-                        ?: Regex("""/stream/s-\d+/(\d+)""").find(megaplayUrl)?.groupValues?.get(1)
+        (function attempt() {
+            attempts += 1;
+            if (attempts > 2) return;
+            run().catch(function () {
+                setTimeout(attempt, 5000);
+            });
+        })();
+    }
 
-                    if (playerId != null) {
-                        val sourcesText = app.get(
-                            "https://megaplay.buzz/stream/getSources?id=$playerId&type=$type",
-                            headers = mapOf(
-                                "User-Agent" to userAgent,
-                                "Referer" to megaplayUrl,
-                                "X-Requested-With" to "XMLHttpRequest",
-                                "Origin" to "https://megaplay.buzz"
-                            )
-                        ).text
+    poll();
+})();
+""".trimIndent()
 
-                        val sourcesJson = mapper.readTree(sourcesText)
-                        val sources = sourcesJson.get("sources")
-                        val m3u8Url = if (sources != null && sources.isArray) {
-                            sources.get(0)?.get("file")?.asText()
-                        } else {
-                            sources?.get("file")?.asText()
-                        }
-
-                        val tracks = sourcesJson.get("tracks")
-                        if (tracks != null && tracks.isArray) {
-                            tracks.forEach { track ->
-                                val file = track.get("file")?.asText() ?: return@forEach
-                                val label = track.get("label")?.asText() ?: "Unknown"
-                                subtitleCallback(newSubtitleFile(label, file) {
-                                    this.headers = mapOf("Referer" to "https://megaplay.buzz/")
-                                })
-                            }
-                        }
-
-                        if (!m3u8Url.isNullOrEmpty()) {
-                            val displayName = if (type == "sub") "MegaPlay Sub" else "MegaPlay Dub"
-                            callback(
-                                newExtractorLink(displayName, "$displayName (Direct)", m3u8Url, type = ExtractorLinkType.M3U8) {
-                                    this.headers = mapOf("User-Agent" to userAgent, "Referer" to "https://megaplay.buzz/", "Origin" to "https://megaplay.buzz")
-                                    this.referer = "https://megaplay.buzz/"
-                                }
-                            )
-
-                            val proxyPrefix = getProxyUrl(malId, epNum)
-                            val encodedTarget = URLEncoder.encode(m3u8Url, "UTF-8")
-                            val encodedHeaders = URLEncoder.encode("{\"referer\":\"https://megaplay.buzz/\"}", "UTF-8")
-                            val wrappedUrl = "$proxyPrefix?url=$encodedTarget&headers=$encodedHeaders"
-                            callback(
-                                newExtractorLink(displayName, "$displayName (Proxy)", wrappedUrl, type = ExtractorLinkType.M3U8) {
-                                    this.headers = mapOf("User-Agent" to userAgent, "Referer" to "https://megaplay.buzz/")
-                                    this.referer = "https://megaplay.buzz/"
-                                }
-                            )
-                            true
-                        } else false
-                    } else false
-                } catch (_: Exception) { false }
-            })
+    private suspend fun resolveBabaStream(
+        malId: Int, epNum: Int, type: String, epUrl: String,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        val embedUrl = "https://babastream.top/embed/$malId/$epNum/$type"
+        return try {
+            val resolver = WebViewResolver(
+                interceptUrl = Regex("""(?i)\.(m3u8|mp4)(?:[?#]|$)"""),
+                script = babaSolverScript,
+                useOkhttp = false, timeout = 15_000L
+            )
+            val resolved = RaghavPerf.withWebView {
+                app.get(embedUrl, referer = epUrl, interceptor = resolver, timeout = 20L).url
+            }
+            if (resolved.contains(".m3u8") || resolved.contains(".mp4")) {
+                val linkType = if (resolved.contains(".m3u8")) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
+                callback(
+                    newExtractorLink("BabaStream", "BabaStream 1080p", resolved, type = linkType) {
+                        quality = Qualities.P1080.value
+                        this.headers = mapOf("User-Agent" to userAgent, "Referer" to "https://babastream.top/")
+                    }
+                )
+                true
+            } else {
+                false
+            }
+        } catch (e: Exception) {
+            false
         }
-
-        loadedResults.awaitAll().any { it }
     }
 }

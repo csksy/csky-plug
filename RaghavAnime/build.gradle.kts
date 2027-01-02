@@ -1,4 +1,4 @@
-version = 48
+version = 113
 
 android {
     buildFeatures {
@@ -12,8 +12,8 @@ dependencies {
 
 cloudstream {
     language = "en"
-    description = "ONE STOP SOLUTION FOR ANIME(SUB,DUB) - Raghav Aggregated Anime Pluginn )"
-    authors = listOf("raghav")
+    description = "ONE STOP SOLUTION FOR ANIME(SUB,DUB,hardsub) collection of best sources"
+    authors = listOf("KSHITIJ8473")
 
     status = 1
     tvTypes = listOf(

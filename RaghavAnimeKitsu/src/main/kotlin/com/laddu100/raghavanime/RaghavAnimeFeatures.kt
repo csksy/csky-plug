@@ -1,5 +1,6 @@
 package com.laddu100.raghavanime
 
+import com.lagradost.api.Log
 import com.lagradost.cloudstream3.CloudStreamApp.Companion.getKey
 import com.lagradost.cloudstream3.CloudStreamApp.Companion.setKey
 import com.lagradost.cloudstream3.app
@@ -9,12 +10,13 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 
 object RaghavAnimeFeatures {
 
+    private const val TAG = "RaghavAnimeFeatures"
     private const val PREFIX = "raghavanime_feat_"
 
-    fun isEnabled(feature: String): Boolean = getKey<Boolean>(PREFIX + feature) ?: when (feature) {
+    // watch time has no switch anymore, the recommendations read it
+    fun isEnabled(feature: String): Boolean = when (feature) {
         "watch_time" -> true
-        "recommendations" -> true
-        else -> false
+        else -> getKey<Boolean>(PREFIX + feature) ?: (feature == "recommendations")
     }
     fun setEnabled(feature: String, enabled: Boolean) { setKey(PREFIX + feature, enabled) }
 
@@ -45,7 +47,9 @@ object RaghavAnimeFeatures {
             setKey(PREFIX + "watch_history", list.take(100).toJson())
             setKey(PREFIX + "rec_reset", false)
             invalidateRecommendationsCache()
-        } catch (_: Exception) {}
+        } catch (e: Exception) {
+            Log.d(TAG, "watch history write failed: ${e.javaClass.simpleName}")
+        }
     }
 
     fun getWatchHistory(): List<WatchEntry> = try {
@@ -66,7 +70,9 @@ object RaghavAnimeFeatures {
     fun getAnimeWatchedCount(): Int = getWatchHistory().size
 
     fun resetWatchHistory() {
-        try { setKey(PREFIX + "watch_history", emptyList<WatchEntry>().toJson()) } catch (_: Exception) {}
+        try { setKey(PREFIX + "watch_history", emptyList<WatchEntry>().toJson()) } catch (e: Exception) {
+            Log.d(TAG, "watch history reset failed: ${e.javaClass.simpleName}")
+        }
         invalidateRecommendationsCache()
     }
 
@@ -84,7 +90,7 @@ object RaghavAnimeFeatures {
     private suspend fun fetchRecommendationsForAnime(kitsuId: Int): List<RecommendationEntry> {
         return try {
             val url = "$KITSU_API/anime/$kitsuId/media-relationships?include=destination&page[limit]=20"
-            val responseText = app.get(url, headers = KITSU_HEADERS, timeout = 15_000L).text
+            val responseText = app.get(url, headers = KITSU_HEADERS, timeout = 15L).text
             val response = parseJson<KitsuResponse>(responseText)
             val included = response.included ?: emptyList()
             included.mapNotNull { media ->
@@ -101,7 +107,9 @@ object RaghavAnimeFeatures {
     suspend fun regenerateRecommendations(): List<RecommendationEntry> {
         val history = getWatchHistory()
         if (history.isEmpty()) {
-            try { setKey(PREFIX + "rec_cache", emptyList<RecommendationEntry>().toJson()) } catch (_: Exception) {}
+            try { setKey(PREFIX + "rec_cache", emptyList<RecommendationEntry>().toJson()) } catch (e: Exception) {
+                Log.d(TAG, "rec cache write failed: ${e.javaClass.simpleName}")
+            }
             return emptyList()
         }
 
@@ -123,7 +131,9 @@ object RaghavAnimeFeatures {
             .sortedByDescending { it.score ?: 0 }
             .take(20)
 
-        try { setKey(PREFIX + "rec_cache", result.toJson()) } catch (_: Exception) {}
+        try { setKey(PREFIX + "rec_cache", result.toJson()) } catch (e: Exception) {
+            Log.d(TAG, "rec cache write failed: ${e.javaClass.simpleName}")
+        }
         return result
     }
 
@@ -145,11 +155,8 @@ object RaghavAnimeFeatures {
     } catch (_: Exception) { emptyList() }
 
     fun invalidateRecommendationsCache() {
-        try { setKey(PREFIX + "rec_cache", emptyList<RecommendationEntry>().toJson()) } catch (_: Exception) {}
-    }
-
-    fun resetRecommendations() {
-        invalidateRecommendationsCache()
-        setKey(PREFIX + "rec_reset", true)
+        try { setKey(PREFIX + "rec_cache", emptyList<RecommendationEntry>().toJson()) } catch (e: Exception) {
+            Log.d(TAG, "rec cache clear failed: ${e.javaClass.simpleName}")
+        }
     }
 }

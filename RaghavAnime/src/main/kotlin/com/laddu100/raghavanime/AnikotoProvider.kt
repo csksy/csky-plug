@@ -4,10 +4,12 @@ import android.util.Base64
 import com.google.gson.JsonParser
 import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.utils.*
-import com.lagradost.cloudstream3.newSubtitleFile
+
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Element
 import java.net.URLEncoder
+import kotlinx.coroutines.CancellationException
+import com.raghav.donation.DonationManager
 
 class RaghavAnikoto : MainAPI() {
     override var mainUrl = "https://anikototv.to"
@@ -37,8 +39,9 @@ class RaghavAnikoto : MainAPI() {
     )
 
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
+        DonationManager.checkAndShow()
         mainUrl = FirebaseDomainHelper.getDomain("anikoto") ?: mainUrl
-        val doc = app.get("${request.data}?page=$page", headers = browserHeaders).document
+        val doc = app.get("${request.data}?page=$page", headers = browserHeaders, timeout = 15L).document
         val items = doc.select("div.ani.items > div.item").mapNotNull { it.toSearchResult() }
         return newHomePageResponse(request.name, items)
     }
@@ -46,23 +49,21 @@ class RaghavAnikoto : MainAPI() {
     override suspend fun search(query: String): List<SearchResponse> {
         mainUrl = FirebaseDomainHelper.getDomain("anikoto") ?: mainUrl
         val encodedQuery = URLEncoder.encode(query, "UTF-8")
-        val doc = app.get("$mainUrl/filter?keyword=$encodedQuery", headers = browserHeaders).document
+        val doc = app.get("$mainUrl/filter?keyword=$encodedQuery", headers = browserHeaders, timeout = 15L).document
         return doc.select("div.ani.items > div.item").mapNotNull { it.toSearchResult() }
     }
 
     override suspend fun load(url: String): LoadResponse? {
         mainUrl = FirebaseDomainHelper.getDomain("anikoto") ?: mainUrl
         val response = try {
-            app.get(url, headers = browserHeaders)
+            app.get(url, headers = browserHeaders, timeout = 15L)
         } catch (e: Exception) {
             return null
         }
         val doc = response.document
         val title = doc.selectFirst("#w-info h1.title, h1[itemprop=name], .title[itemprop=name]")?.text()?.trim()
             ?: doc.selectFirst("h1.title")?.text()?.trim()
-            ?: run {
-                return null
-            }
+            ?: return null
         val poster = doc.selectFirst("#w-info .poster img, img[itemprop=image], .poster img")?.let {
             it.attr("data-src").ifBlank { it.attr("src") }
         }
@@ -82,11 +83,9 @@ class RaghavAnikoto : MainAPI() {
             try {
                 val json = app.get(
                     "$mainUrl/ajax/episode/list/$animeId",
-                    referer = url, headers = ajaxHeaders(url)
+                    referer = url, headers = ajaxHeaders(url), timeout = 10L
                 ).text
                 val html = jsonResultString(json)
-                if (html.isBlank()) {
-                }
                 Jsoup.parse(html).select("a[data-ids]").forEach { el ->
                     val serverIds = el.attr("data-ids")
                     val episodeNumber = el.attr("data-num").toIntOrNull()
@@ -94,8 +93,11 @@ class RaghavAnikoto : MainAPI() {
                     val hasDub = el.attr("data-dub") == "1"
                     if (serverIds.isBlank()) return@forEach
 
-                    val episodeName = el.selectFirst(".d-title")?.text()?.ifBlank { null }
-                        ?: el.attr("data-jp").ifBlank { "Episode ${episodeNumber ?: ""}" }
+                    val dTitleSpan = el.selectFirst(".d-title")
+                    val episodeName = dTitleSpan?.text()?.trim()?.ifBlank { null }
+                        ?: el.parent()?.attr("title")?.trim()?.ifBlank { null }
+                        ?: dTitleSpan?.attr("data-jp")?.trim()?.ifBlank { null }
+                        ?: "Episode ${episodeNumber ?: ""}"
 
                     if (hasSub || !hasDub) {
                         subEpisodes.add(newEpisode("anikoto|$url|$serverIds|sub") {
@@ -111,6 +113,7 @@ class RaghavAnikoto : MainAPI() {
                     }
                 }
             } catch (e: Exception) {
+                if (e is CancellationException) throw e
             }
         }
 
@@ -123,7 +126,8 @@ class RaghavAnikoto : MainAPI() {
             }
         }
 
-        return newAnimeLoadResponse(title, url, if (isMovie) TvType.AnimeMovie else TvType.Anime) {
+        val finalType = if (isMovie && dubEpisodes.isNotEmpty()) TvType.Anime else if (isMovie) TvType.AnimeMovie else TvType.Anime
+        return newAnimeLoadResponse(title, url, finalType) {
             this.posterUrl = poster?.let { fixUrl(it) }
             this.plot = description
             this.tags = genres
@@ -138,7 +142,6 @@ class RaghavAnikoto : MainAPI() {
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
-
         val cleanData = when {
             data.startsWith("$mainUrl/anikoto|") -> data.removePrefix("$mainUrl/")
             data.startsWith("/anikoto|") -> data.removePrefix("/")
@@ -156,8 +159,7 @@ class RaghavAnikoto : MainAPI() {
         }
 
         return try {
-            val doc = app.get(cleanData, headers = browserHeaders).document
-
+            val doc = app.get(cleanData, headers = browserHeaders, timeout = 15L).document
             val animeId = doc.selectFirst("#watch-main")?.attr("data-id")
                 ?: doc.selectFirst("[data-id]")?.attr("data-id")
                 ?: Regex("""data-id=["'](\d+)["']""").find(doc.html())?.groupValues?.get(1)
@@ -169,7 +171,7 @@ class RaghavAnikoto : MainAPI() {
 
             val json = app.get(
                 "$mainUrl/ajax/episode/list/$animeId",
-                referer = data, headers = ajaxHeaders(data)
+                referer = data, headers = ajaxHeaders(data), timeout = 10L
             ).text
             val html = jsonResultString(json)
             if (html.isBlank()) {
@@ -178,9 +180,7 @@ class RaghavAnikoto : MainAPI() {
 
             val epEl = Jsoup.parse(html).select("a[data-ids]").find {
                 it.attr("data-num").toIntOrNull() == epNum
-            } ?: Jsoup.parse(html).selectFirst("a[data-ids]") ?: run {
-                return false
-            }
+            } ?: Jsoup.parse(html).selectFirst("a[data-ids]") ?: return false
 
             val serverIds = epEl.attr("data-ids")
             val audioType = if (epEl.attr("data-dub") == "1") "dub" else "sub"
@@ -199,11 +199,10 @@ class RaghavAnikoto : MainAPI() {
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
-
         val encodedIds = URLEncoder.encode(serverIds, "UTF-8")
         val serverListJson = try {
             app.get("$mainUrl/ajax/server/list?servers=$encodedIds",
-                referer = referer, headers = ajaxHeaders(referer)).text
+                referer = referer, headers = ajaxHeaders(referer), timeout = 10L).text
         } catch (e: Exception) {
             return false
         }
@@ -230,7 +229,7 @@ class RaghavAnikoto : MainAPI() {
         val serverEntries = preferredServers.mapNotNull { el ->
             val lid = el.attr("data-link-id")
             if (lid.isBlank()) null
-            else lid to el.text().trim()
+            else lid to el.text().trim().ifBlank { "Server" }
         }.distinctBy { it.first }
 
         if (serverEntries.isEmpty()) return false
@@ -240,7 +239,7 @@ class RaghavAnikoto : MainAPI() {
             try {
                 val encodedLinkId = URLEncoder.encode(linkId, "UTF-8")
                 val serverJson = app.get("$mainUrl/ajax/server?get=$encodedLinkId",
-                    referer = referer, headers = ajaxHeaders(referer)).text
+                    referer = referer, headers = ajaxHeaders(referer), timeout = 10L).text
                 var embedUrl = jsonResultUrl(serverJson)
                 if (embedUrl.isNullOrBlank()) continue
 
@@ -254,6 +253,7 @@ class RaghavAnikoto : MainAPI() {
                     found = true
                 }
             } catch (e: Exception) {
+                if (e is CancellationException) throw e
             }
         }
         return found
@@ -308,95 +308,15 @@ class RaghavAnikoto : MainAPI() {
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
-        val host = "https://$domain"
-        val type = if (url.contains("/dub", ignoreCase = true) || audioType == "dub") "dub" else "sub"
+        val displayType = if (audioType == "dub") "DUB" else "SUB"
+        val label = "AniKoto $serverName $displayType"
 
-        val pageHeaders = mapOf(
-            "User-Agent" to "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
-            "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-            "Referer" to referer,
+        val stream = MegaPlayHelper.resolveStream(url, referer, "AniKoto")
+            ?: return false
+        return MegaPlayHelper.emitLinks(
+            "AniKoto", label, stream.m3u8, "https://$domain/",
+            stream.subtitles, subtitleCallback, callback, audioType = audioType
         )
-
-        val ajaxHeaders = mapOf(
-            "User-Agent" to "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
-            "Accept" to "*/*",
-            "X-Requested-With" to "XMLHttpRequest",
-            "Origin" to host,
-            "Referer" to url,
-        )
-
-        val playbackHeaders = mapOf(
-            "User-Agent" to "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
-            "Accept" to "*/*",
-            "Origin" to host,
-            "Referer" to "$host/",
-        )
-
-        try {
-
-            val doc = app.get(url, headers = pageHeaders).document
-            val playerEl = doc.selectFirst("#megaplay-player")
-            val streamId = playerEl?.attr("data-id")
-                ?: playerEl?.attr("data-realid")
-                ?: Regex("""/stream/s-\d+/(\d+)""").find(url)?.groupValues?.get(1)
-                ?: return false
-            if (streamId.isBlank()) return false
-
-            val sourcesText = app.get("$host/stream/getSources?id=$streamId&type=$type",
-                headers = ajaxHeaders, referer = url).text
-            val root = JsonParser.parseString(sourcesText).asJsonObject
-
-            val m3u8 = try {
-                val sourcesEl = root.get("sources")
-                if (sourcesEl?.isJsonObject == true) {
-                    sourcesEl.asJsonObject.get("file")?.asString
-                } else if (sourcesEl?.isJsonArray == true && sourcesEl.asJsonArray.size() > 0) {
-                    sourcesEl.asJsonArray[0].asJsonObject.get("file")?.asString
-                } else null
-            } catch (_: Exception) { null }
-
-            if (m3u8.isNullOrBlank()) {
-                return false
-            }
-
-            val displayType = if (type == "dub") "DUB" else "SUB"
-            val generated = M3u8Helper.generateM3u8(
-                "AniKoto $serverName $displayType", m3u8, host, headers = playbackHeaders
-            )
-            if (generated.isNotEmpty()) {
-                generated.forEach(callback)
-            } else {
-                callback.invoke(
-                    newExtractorLink(
-                        source = "AniKoto",
-                        name = "AniKoto $serverName $displayType",
-                        url = m3u8,
-                        type = ExtractorLinkType.M3U8
-                    ) {
-                        this.referer = "$host/"
-                        this.headers = playbackHeaders
-                    }
-                )
-            }
-
-            try {
-                val tracks = root.getAsJsonArray("tracks")
-                if (tracks != null) {
-                    for (element in tracks) {
-                        val track = element.asJsonObject
-                        val kind = track.get("kind")?.asString ?: continue
-                        if (kind != "captions" && kind != "subtitles") continue
-                        val file = track.get("file")?.asString ?: continue
-                        val label = track.get("label")?.asString ?: "English"
-                        subtitleCallback.invoke(newSubtitleFile(label, file))
-                    }
-                }
-            } catch (e: Exception) { e.message }
-
-            return true
-        } catch (e: Exception) {
-            return false
-        }
     }
 
     private fun jsonResultString(json: String): String {

@@ -11,7 +11,6 @@ import android.widget.TextView
 import android.widget.Button
 import android.widget.ScrollView
 
-import com.lagradost.api.Log
 import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.LoadResponse.Companion.addAniListId
 import com.lagradost.cloudstream3.LoadResponse.Companion.addMalId
@@ -20,8 +19,86 @@ import com.lagradost.cloudstream3.utils.AppUtils.toJson
 import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.annotation.JsonProperty
+import com.lagradost.api.Log
 import com.lagradost.cloudstream3.app
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.net.URLEncoder
+import com.raghav.donation.DonationManager
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ConcurrentLinkedQueue
+import kotlinx.coroutines.Deferred
+
+private object HomeParallel {
+    private const val TTL_MS = 3 * 60 * 1000L
+    private const val STALE_MS = 30 * 60 * 1000L
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private class Slot(val deferred: Deferred<HomePageResponse>, val at: Long)
+    private class Good(val value: HomePageResponse, val at: Long)
+
+    private val slots = ConcurrentHashMap<String, Slot>()
+    private val lastGood = ConcurrentHashMap<String, Good>()
+
+    private fun sweep(now: Long) {
+        if (slots.size <= 64) return
+        slots.entries.removeIf { now - it.value.at >= TTL_MS }
+        lastGood.entries.removeIf { now - it.value.at >= STALE_MS }
+    }
+
+    private fun usable(slot: Slot?, now: Long): Boolean =
+        slot != null && now - slot.at < TTL_MS && !slot.deferred.isCancelled &&
+            !(slot.deferred.isCompleted && slot.deferred.getCompletionExceptionOrNull() != null)
+
+    suspend fun page(
+        name: String,
+        data: String,
+        rows: List<MainPageData>,
+        loader: suspend (String, String) -> HomePageResponse
+    ): HomePageResponse {
+        val now = System.currentTimeMillis()
+        sweep(now)
+        fun slotFor(rowName: String, rowData: String): Slot =
+            slots.compute(rowData) { _, old ->
+                if (usable(old, now)) old
+                else Slot(
+                    scope.async {
+                        val response = loader(rowName, rowData)
+                        lastGood[rowData] = Good(response, System.currentTimeMillis())
+                        response
+                    },
+                    now
+                )
+            }!!
+
+        slotFor(name, data)
+        for (row in rows) {
+            if (row.data != data) slotFor(row.name, row.data)
+        }
+
+        val mine = slots.getValue(data)
+        return try {
+            mine.deferred.await()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            slots.remove(data, mine)
+            lastGood[data]?.takeIf { System.currentTimeMillis() - it.at < STALE_MS }?.let { return it.value }
+            throw e
+        }
+    }
+}
 
 class RaghavAnime : MainAPI() {
     override var mainUrl = "https://kitsu.io"
@@ -39,6 +116,22 @@ class RaghavAnime : MainAPI() {
     @Volatile
     private var kitsuDownPopupShown = false
 
+    private val prefetchScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    @Volatile
+    private var prefetchJob: Job? = null
+
+    private val loadScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private class SourcePass(val key: String, val start: Long) {
+        val links = ConcurrentLinkedQueue<ExtractorLink>()
+        val subs = ConcurrentLinkedQueue<SubtitleFile>()
+        var job: Job? = null
+    }
+
+    private val passLock = Any()
+    private var currentPass: SourcePass? = null
+
     private val downCheckLock = kotlinx.coroutines.sync.Mutex()
     @Volatile
     private var lastDownCheckTime: Long = 0L
@@ -53,7 +146,7 @@ class RaghavAnime : MainAPI() {
         try {
             lastDownCheckTime = now
             val response = try {
-                app.get("$KITSU_API/anime?page[limit]=1", headers = KITSU_HEADERS, timeout = 10_000L).text
+                app.get("$KITSU_API/anime?page[limit]=1", headers = KITSU_HEADERS, timeout = 10L).text
             } catch (e: Exception) {
                 return false
             }
@@ -75,29 +168,33 @@ class RaghavAnime : MainAPI() {
         val ctx = activity ?: return
         ctx.runOnUiThread {
             try {
-                val cBg = Color.parseColor("#0A0A0A")
-                val cAccent = Color.parseColor("#FF1744")
-                val cTextSub = Color.parseColor("#9E9E9E")
+                val cAccent = Color.parseColor("#0A84FF")
+                val cText = Color.parseColor("#FFFFFF")
+                val cTextSub = Color.parseColor("#98989F")
                 val d = ctx.resources.displayMetrics.density
                 fun Int.dp() = (this * d).toInt()
 
                 val container = LinearLayout(ctx).apply {
                     orientation = LinearLayout.VERTICAL
                     setPadding(24.dp(), 28.dp(), 24.dp(), 24.dp())
-                    setBackgroundColor(cBg)
+                    background = GradientDrawable().apply {
+                        cornerRadius = 24 * d
+                        setColor(Color.parseColor("#17171B"))
+                        setStroke(1.dp(), Color.parseColor("#30FFFFFF"))
+                    }
                 }
 
                 container.addView(TextView(ctx).apply {
                     text = "Kitsu API is Down"
                     textSize = 20f
-                    setTextColor(cAccent)
+                    setTextColor(cText)
                     setTypeface(typeface, Typeface.BOLD)
                     gravity = Gravity.CENTER
                     setPadding(0, 0, 0, 12.dp())
                 })
 
                 container.addView(TextView(ctx).apply {
-                    text = "RaghavAnime(Kitsu) depends on the Kitsu API for anime metadata, search, and homepage content.\n\nThis may be because the Kitsu API is disabled from their end, or something is wrong from our end. Whichever the case, it will soon be fixed.\n\nIf Kitsu is disabled from their end, everything will work again once Kitsu restores services.\n\nUse other providers in the meantime — there are many others in the csky repo."
+                    text = "RaghavAnime(Kitsu) depends on the Kitsu API for anime metadata, search, and homepage content.\n\nThis may be because the Kitsu API is disabled from their end, or something is wrong from our end. Whichever the case, it will soon be fixed.\n\nIf Kitsu is disabled from their end, everything will work again once Kitsu restores services.\n\nUse other providers in the meantime - there are many others available."
                     textSize = 13f
                     setTextColor(cTextSub)
                     setLineSpacing(1.4f, 1.0f)
@@ -113,7 +210,7 @@ class RaghavAnime : MainAPI() {
                     textSize = 14f
                     setTypeface(typeface, Typeface.BOLD)
                     background = GradientDrawable().apply {
-                        cornerRadius = 12 * d
+                        cornerRadius = 16 * d
                         setColor(cAccent)
                     }
                     setPadding(0, 14.dp(), 0, 14.dp())
@@ -123,7 +220,8 @@ class RaghavAnime : MainAPI() {
                 dialog.show()
                 dialog.window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
             } catch (e: Exception) {
-                Log.e("RaghavAnime", "showKitsuDownPopup: ${e.message}")
+                if (e is CancellationException) throw e
+                Log.d(TAG, "kitsu popup failed: ${e.javaClass.simpleName}")
             }
         }
     }
@@ -137,6 +235,7 @@ class RaghavAnime : MainAPI() {
     )
 
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
+        DonationManager.checkAndShow()
         if (request.data == "RECOMMEND") {
             if (!RaghavAnimeFeatures.isEnabled("recommendations")) {
                 return newHomePageResponse(request.name, emptyList())
@@ -147,87 +246,119 @@ class RaghavAnime : MainAPI() {
             return try {
                 val list = RaghavAnimeFeatures.getRecommendationsList()
                 val home = list.map { item ->
-                    newAnimeSearchResponse(item.title, item.url, TvType.Anime) {
-                        this.posterUrl = item.posterUrl
+                    val kitsuId = Regex("""/anime/(\d+)""").find(item.url)?.groupValues?.get(1)?.toIntOrNull()
+                    val poster = CustomPosters.poster(null, kitsuId, false, item.posterUrl)
+                    newAnimeSearchResponse(CustomPosters.cardTitle(item.title), item.url, TvType.Anime) {
+                        this.posterUrl = poster
                     }
                 }
                 newHomePageResponse(request.name, home)
             } catch (e: Exception) {
-                Log.e("RaghavAnime", "[Recommendations] FAILED: ${e.message}")
                 newHomePageResponse(request.name, emptyList())
             }
         }
 
-        isKitsuDown()
+        if (page > 1) {
+            return fetchRow(request.name, request.data, page)
+        }
+        return HomeParallel.page(request.name, request.data, mainPage) { name, data ->
+            fetchRow(name, data, 1)
+        }
+    }
 
+    suspend fun warmHome() {
+        val row = mainPage.firstOrNull() ?: return
+        try {
+            HomeParallel.page(row.name, row.data, mainPage) { name, data -> fetchRow(name, data, 1) }
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            Log.d(TAG, "home warmup failed: ${e.javaClass.simpleName}")
+        }
+    }
+
+    private val kitsuListCache = ConcurrentHashMap<String, Pair<String, Long>>()
+
+    private suspend fun kitsuListText(url: String): String {
+        val now = System.currentTimeMillis()
+        kitsuListCache[url]?.let { (text, at) ->
+            if (now - at < 3 * 60 * 1000L) return text
+        }
+        val text = app.get(url, headers = KITSU_HEADERS, timeout = 15L).text
+        if (kitsuListCache.size > 64) kitsuListCache.clear()
+        kitsuListCache[url] = text to now
+        return text
+    }
+
+    private suspend fun fetchRow(name: String, data: String, page: Int): HomePageResponse {
         val offset = (page - 1) * 20
-        val url = when (request.data) {
-            "TRENDING" -> "$KITSU_API/trending/anime?page[limit]=20&page[offset]=$offset"
-            "POPULAR" -> "$KITSU_API/anime?sort=popularityRank&page[limit]=20&page[offset]=$offset"
-            "TOP_RATED" -> "$KITSU_API/anime?sort=ratingRank&page[limit]=20&page[offset]=$offset"
-            "RECENT" -> "$KITSU_API/anime?filter[status]=current&sort=-startDate&page[limit]=20&page[offset]=$offset"
-            else -> "$KITSU_API/trending/anime?page[limit]=20&page[offset]=$offset"
+        val fields = "&fields%5Banime%5D=canonicalTitle,titles,subtype,startDate,posterImage,episodeCount"
+        val url = when (data) {
+            "TRENDING" -> "$KITSU_API/trending/anime?page[limit]=20&page[offset]=$offset$fields"
+            "POPULAR" -> "$KITSU_API/anime?sort=popularityRank&page[limit]=20&page[offset]=$offset$fields"
+            "TOP_RATED" -> "$KITSU_API/anime?sort=ratingRank&page[limit]=20&page[offset]=$offset$fields"
+            "RECENT" -> "$KITSU_API/anime?filter[status]=current&sort=-startDate&page[limit]=20&page[offset]=$offset$fields"
+            else -> "$KITSU_API/trending/anime?page[limit]=20&page[offset]=$offset$fields"
         }
 
         val home = try {
-            val responseText = app.get(url, headers = KITSU_HEADERS, timeout = 15_000L).text
+            val responseText = kitsuListText(url)
             val response = parseJson<KitsuResponse>(responseText)
             val mediaList = response.data ?: emptyList()
 
             if (mediaList.isNotEmpty()) {
-                homePageCache[request.data] = mediaList
+                homePageCache[data] = mediaList
             }
 
-            mediaList.mapNotNull { item ->
-                val id = item.id ?: return@mapNotNull null
-                val attrs = item.attributes ?: return@mapNotNull null
-                val title = attrs.canonicalTitle ?: return@mapNotNull null
-                val posterUrl = attrs.posterImage?.large ?: attrs.posterImage?.original
-                val epCount = attrs.episodeCount
-                newAnimeSearchResponse(title, "$mainUrl/anime/$id", TvType.Anime) {
-                    this.posterUrl = posterUrl
-                    addDubStatus(dubExist = true, subExist = true, dubEpisodes = epCount, subEpisodes = epCount)
-                }
-            }
+            buildRowItems(mediaList)
         } catch (e: Exception) {
-            val cached = homePageCache[request.data]
+            if (e is CancellationException) throw e
+            val cached = homePageCache[data]
             if (cached != null) {
-                cached.mapNotNull { item ->
-                    val id = item.id ?: return@mapNotNull null
-                    val attrs = item.attributes ?: return@mapNotNull null
-                    val title = attrs.canonicalTitle ?: return@mapNotNull null
-                    val posterUrl = attrs.posterImage?.large ?: attrs.posterImage?.original
-                    val epCount = attrs.episodeCount
-                    newAnimeSearchResponse(title, "$mainUrl/anime/$id", TvType.Anime) {
-                        this.posterUrl = posterUrl
-                        addDubStatus(dubExist = true, subExist = true, dubEpisodes = epCount, subEpisodes = epCount)
-                    }
-                }
+                buildRowItems(cached)
             } else {
                 emptyList()
             }
         }
 
-        return newHomePageResponse(request.name, home)
+        return newHomePageResponse(name, home)
     }
+
+    private suspend fun buildRowItems(mediaList: List<KitsuMedia>): List<SearchResponse> =
+        coroutineScope {
+            mediaList.map { item ->
+                async {
+                    val id = item.id?.toIntOrNull() ?: return@async null
+                    val attrs = item.attributes ?: return@async null
+                    val title = attrs.canonicalTitle ?: return@async null
+                    val fallback = attrs.posterImage?.large ?: attrs.posterImage?.original
+                    val epCount = attrs.episodeCount
+                    val poster = CustomPosters.poster(null, id, attrs.subtype == "movie", fallback)
+                    newAnimeSearchResponse(CustomPosters.cardTitle(title), "$mainUrl/anime/$id", TvType.Anime) {
+                        this.posterUrl = poster
+                        addDubStatus(dubExist = true, subExist = true, dubEpisodes = epCount, subEpisodes = epCount)
+                    }
+                }
+            }.awaitAll().filterNotNull()
+        }
 
     override suspend fun search(query: String): List<SearchResponse> {
         isKitsuDown()
         val encoded = URLEncoder.encode(query, "UTF-8")
         val results = try {
             val url = "$KITSU_API/anime?filter[text]=$encoded&page[limit]=20"
-            val responseText = app.get(url, headers = KITSU_HEADERS, timeout = 15_000L).text
+            val responseText = app.get(url, headers = KITSU_HEADERS, timeout = 15L).text
             val response = parseJson<KitsuResponse>(responseText)
             val mediaList = response.data ?: emptyList()
 
             mediaList.mapNotNull { item ->
-                val id = item.id ?: return@mapNotNull null
+                val id = item.id?.toIntOrNull() ?: return@mapNotNull null
                 val attrs = item.attributes ?: return@mapNotNull null
                 val title = attrs.canonicalTitle ?: return@mapNotNull null
-                val posterUrl = attrs.posterImage?.large ?: attrs.posterImage?.original
+                val fallback = attrs.posterImage?.large ?: attrs.posterImage?.original
                 val epCount = attrs.episodeCount
-                newAnimeSearchResponse(title, "$mainUrl/anime/$id", TvType.Anime) {
-                    this.posterUrl = posterUrl
+                val poster = CustomPosters.poster(null, id, attrs.subtype == "movie", fallback)
+                newAnimeSearchResponse(CustomPosters.cardTitle(title), "$mainUrl/anime/$id", TvType.Anime) {
+                    this.posterUrl = poster
                     addDubStatus(dubExist = true, subExist = true, dubEpisodes = epCount, subEpisodes = epCount)
                 }
             }
@@ -244,7 +375,7 @@ class RaghavAnime : MainAPI() {
 
         val media = try {
             val infoUrl = "$KITSU_API/anime/$kitsuId?include=mappings"
-            val infoText = app.get(infoUrl, headers = KITSU_HEADERS, timeout = 15_000L).text
+            val infoText = app.get(infoUrl, headers = KITSU_HEADERS, timeout = 15L).text
             parseJson<KitsuSingleResponse>(infoText)
         } catch (e: Exception) {
             return null
@@ -266,7 +397,6 @@ class RaghavAnime : MainAPI() {
         val tags = try { fetchCategories(kitsuId) } catch (_: Exception) { emptyList() }
 
         val tvType = when (subtype) {
-            "movie" -> TvType.AnimeMovie
             "ova", "ona", "special" -> TvType.OVA
             else -> TvType.Anime
         }
@@ -291,7 +421,8 @@ class RaghavAnime : MainAPI() {
         }?.firstOrNull()
 
         val syncMetaData = try {
-            app.get("https://api.ani.zip/mappings?anilist_id=$anilistId").text
+            val idParam = if (anilistId != null) "anilist_id=$anilistId" else "kitsu_id=$kitsuId"
+            app.get("https://api.ani.zip/mappings?$idParam").text
         } catch (_: Exception) { null }
         val animeMetaData = syncMetaData?.let { parseAnimeData(it) }
 
@@ -329,9 +460,19 @@ class RaghavAnime : MainAPI() {
             })
         }
 
+        prefetchSources(kitsuId, anilistId, title, jpTitle, year)
+
+        val clearLogo = TmdbArtwork.clearLogo(
+            animeMetaData?.mappings?.themoviedb_id,
+            subtype == "movie"
+        )
+
+        val poster = CustomPosters.poster(anilistId, kitsuId, subtype == "movie", posterUrl, animeMetaData?.mappings)
+
         return newAnimeLoadResponse(title, url, tvType) {
-            this.posterUrl = posterUrl
+            this.posterUrl = poster
             this.backgroundPosterUrl = bannerUrl
+            this.logoUrl = clearLogo
             this.year = year
             this.plot = plot
             this.tags = tags
@@ -347,7 +488,7 @@ class RaghavAnime : MainAPI() {
     private suspend fun fetchCategories(kitsuId: Int): List<String> {
         return try {
             val url = "$KITSU_API/anime/$kitsuId/categories"
-            val responseText = app.get(url, headers = KITSU_HEADERS, timeout = 10_000L).text
+            val responseText = app.get(url, headers = KITSU_HEADERS, timeout = 10L).text
             val response = parseJson<KitsuResponse>(responseText)
             response.data?.mapNotNull { it.attributes?.title }.orEmpty()
         } catch (_: Exception) {
@@ -355,11 +496,14 @@ class RaghavAnime : MainAPI() {
         }
     }
 
+    override fun getVideoInterceptor(link: ExtractorLink): okhttp3.Interceptor? =
+        FlixStream.interceptorFor(link.url)
+
     override suspend fun loadLinks(
         data: String,
         isCasting: Boolean,
         subtitleCallback: (SubtitleFile) -> Unit,
-        callback: (ExtractorLink) -> Unit
+        rawCallback: (ExtractorLink) -> Unit
     ): Boolean {
         val linkData = parseJson<LinkData>(data)
         val aniId = linkData.animeId
@@ -369,260 +513,207 @@ class RaghavAnime : MainAPI() {
         val isDub = linkData.isDub
 
         if (RaghavAnimeFeatures.isEnabled("watch_time")) {
-            try { RaghavAnimeFeatures.recordWatchTime(linkData.kitsuId, title, null, 24 * 60 * 1000L) } catch (_: Exception) {}
+            try {
+                RaghavAnimeFeatures.recordWatchTime(linkData.kitsuId, title, null, 24 * 60 * 1000L)
+            } catch (e: Exception) {
+                Log.d(TAG, "watch time failed: ${e.javaClass.simpleName}")
+            }
         }
 
-        runAllAsync(
-            {
-                if (aniId <= 0) return@runAllAsync
-                try {
-                    val miruro = Miruro()
-                    val loadResult = miruro.load("${miruro.mainUrl}/info/$aniId") as? com.lagradost.cloudstream3.AnimeLoadResponse
-                    if (loadResult != null) {
-                        val epList = if (isDub) loadResult.episodes?.get(DubStatus.Dubbed) else loadResult.episodes?.get(DubStatus.Subbed)
-                        val matchedEp = epList?.find { it.episode == episode }
-                        if (matchedEp != null) {
-                            miruro.loadLinks(matchedEp.data, false, subtitleCallback, callback)
-                        }
-                    }
-                } catch (e: Throwable) {
-                    Log.e("RaghavAnime", "[Miruro] FAILED: ${e.message}")
+        val animeKey = linkData.kitsuId.toString()
+        val searchTitles = listOfNotNull(title, jpTitle).filter { it.isNotBlank() }
+        val targetTitles = listOfNotNull(title, jpTitle)
+
+        val episodeKey = "$animeKey|$episode|${if (isDub) "dub" else "sub"}"
+        var reuse = false
+        val pass: SourcePass
+        synchronized(passLock) {
+            val running = currentPass
+            val runningJob = running?.job
+            if (running != null && runningJob != null && running.key == episodeKey &&
+                (runningJob.isActive ||
+                    System.currentTimeMillis() - running.start < PASS_TTL_MS)) {
+                reuse = true
+                pass = running
+            } else {
+                runningJob?.cancel()
+                pass = SourcePass(episodeKey, System.currentTimeMillis())
+                currentPass = pass
+            }
+        }
+
+        val callback: (ExtractorLink) -> Unit = { link ->
+            pass.links.add(link)
+            rawCallback(link)
+        }
+        val subs: (SubtitleFile) -> Unit = { file ->
+            pass.subs.add(file)
+            subtitleCallback(file)
+        }
+
+        val sources = listOf<Pair<String, suspend () -> Unit>>(
+            "AniSuge" to {
+                val epData = SourceCache.episodeData("AniSuge", animeKey, isDub, episode) {
+                    resolveAniSuge(searchTitles, targetTitles, episode, isDub, linkData.year)
+                }
+                if (epData != null) {
+                    AniSugeProvider().loadLinks(epData, false, subs, callback)
                 }
             },
-            {
-                try {
-                    val aniSuge = AniSugeProvider()
-                    val searchTitles = listOfNotNull(title, jpTitle).filter { it.isNotBlank() }
-                    val epData = findEpisodeData(searchTitles, listOfNotNull(title, jpTitle), episode, isDub, year = linkData.year,
-                        doSearch = { aniSuge.search(it) },
-                        doLoad = { aniSuge.load(it) as? com.lagradost.cloudstream3.AnimeLoadResponse },
-                        sourceTag = "AniSuge"
-                    )
-                    if (epData != null) {
-                        aniSuge.loadLinks(epData, false, subtitleCallback, callback)
-                    }
-                } catch (e: Throwable) {
-                    Log.e("RaghavAnime", "[AniSuge] FAILED: ${e.message}")
-                }
-            },
-            {
-                try {
-                    val aniWaves = AniWaves()
-                    val searchTitles = listOfNotNull(title, jpTitle).filter { it.isNotBlank() }
-                    val aniWavesTargets = listOfNotNull(title, jpTitle).map { cleanTitle(it) }
-                    var matchedData: String? = null
-                    for (t in searchTitles) {
-                        val searchResults = try { aniWaves.search(t) } catch (e: Throwable) { continue }
-                        val candidates = searchResults.mapNotNull { r ->
-                            val c = cleanTitle(r.name)
-                            val score = when {
-                                aniWavesTargets.contains(c) -> 2
-                                else -> 0
-                            }
-                            if (score > 0) Pair(score, r) else null
-                        }.sortedByDescending { it.first }
-                        for ((_, result) in candidates) {
-                            try {
-                                val loadResult = aniWaves.load(result.url) as? com.lagradost.cloudstream3.AnimeLoadResponse ?: continue
-                                val ep = loadResult.episodes?.get(DubStatus.Subbed)?.find { it.episode == episode } ?: continue
-                                val parts = ep.data.split("|").toMutableList()
-                                parts[0] = if (isDub) "dub" else "sub"
-                                matchedData = parts.joinToString("|")
-                                break
-                            } catch (e: Throwable) { continue }
-                        }
-                        if (matchedData != null) break
-                    }
-                    if (matchedData != null) {
-                        aniWaves.loadLinks(matchedData, false, subtitleCallback, callback)
-                    }
-                } catch (e: Throwable) {
-                    Log.e("RaghavAnime", "[AniWaves] FAILED: ${e.message}")
-                }
-            },
-            {
-                try {
-                    val anikai = Anikai()
-                    val searchTitles = listOfNotNull(title, jpTitle).filter { it.isNotBlank() }
-                    val epData = findEpisodeData(searchTitles, listOfNotNull(title, jpTitle), episode, isDub, year = linkData.year,
-                        doSearch = { anikai.search(it) },
-                        doLoad = { anikai.load(it) as? com.lagradost.cloudstream3.AnimeLoadResponse },
-                        sourceTag = "Anikai"
-                    )
-                    if (epData != null) {
-                        anikai.loadLinks(epData, false, subtitleCallback, callback)
-                    }
-                } catch (e: Throwable) {
-                    Log.e("RaghavAnime", "[Anikai] FAILED: ${e.message}")
-                }
-            },
-            {
-                try {
-                    val aniDb = AniDb()
-                    val searchTitles = listOfNotNull(title, jpTitle).filter { it.isNotBlank() }
-                    val epData = findEpisodeData(searchTitles, listOfNotNull(title, jpTitle), episode, isDub, year = linkData.year,
-                        doSearch = { q -> aniDb.search(q, 1).items },
-                        doLoad = { aniDb.load(it) as? com.lagradost.cloudstream3.AnimeLoadResponse },
-                        sourceTag = "AniDb"
-                    )
-                    if (epData != null) {
-                        aniDb.loadLinks(epData, false, subtitleCallback, callback)
-                    }
-                } catch (e: Throwable) {
-                    Log.e("RaghavAnime", "[AniDb] FAILED: ${e.message}")
-                }
-            },
-            {
-                if (aniId <= 0) return@runAllAsync
-                try {
+            "AniKage" to {
+                if (aniId > 0) {
                     val anikage = RaghavAniKage()
-                    anikage.loadLinksByAnilistId(aniId, title, jpTitle, episode, isDub, subtitleCallback, callback)
-                } catch (e: Throwable) {
-                    Log.e("RaghavAnime", "[AniKage] FAILED: ${e.message}")
+                    anikage.loadLinksByAnilistId(aniId, title, jpTitle, episode, isDub, subs, callback)
                 }
             },
-            {
-                try {
-                    val anineko = Anineko()
-                    val searchTitles = listOfNotNull(title, jpTitle).filter { it.isNotBlank() }
-                    val epData = findEpisodeData(searchTitles, listOfNotNull(title, jpTitle), episode, isDub, year = linkData.year,
-                        doSearch = { anineko.search(it) },
-                        doLoad = { anineko.load(it) as? com.lagradost.cloudstream3.AnimeLoadResponse },
-                        sourceTag = "Anineko"
-                    )
-                    if (epData != null) {
-                        anineko.loadLinks(epData, false, subtitleCallback, callback)
-                    }
-                } catch (e: Throwable) {
-                    Log.e("RaghavAnime", "[Anineko] FAILED: ${e.message}")
+            "2DHive" to {
+                val epData = SourceCache.episodeData("2DHive", animeKey, isDub, episode) {
+                    resolveTwoDHive(searchTitles, targetTitles, episode, isDub, linkData.year)
+                }
+                if (epData != null) {
+                    RaghavTwoDHive().loadLinks(epData, false, subs, callback)
                 }
             },
-            {
-                try {
-                    val twoDHive = RaghavTwoDHive()
-                    val searchTitles = listOfNotNull(title, jpTitle).filter { it.isNotBlank() }
-                    val epData = findEpisodeData(searchTitles, listOfNotNull(title, jpTitle), episode, isDub, year = linkData.year,
-                        doSearch = { twoDHive.search(it) },
-                        doLoad = { twoDHive.load(it) as? com.lagradost.cloudstream3.AnimeLoadResponse },
-                        sourceTag = "2DHive"
-                    )
-                    if (epData != null) {
-                        twoDHive.loadLinks(epData, false, subtitleCallback, callback)
-                    }
-                } catch (e: Throwable) {
-                    Log.e("RaghavAnime", "[2DHive] FAILED: ${e.message}")
+            "AniKoto" to {
+                val epData = SourceCache.episodeData("AniKoto", animeKey, isDub, episode) {
+                    resolveAniKoto(searchTitles, targetTitles, episode, isDub, linkData.year)
+                }
+                if (epData != null) {
+                    RaghavAnikoto().loadLinks(epData, false, subs, callback)
                 }
             },
-            {
-                try {
-                    val anikoto = RaghavAnikoto()
-                    val searchTitles = listOfNotNull(title, jpTitle).filter { it.isNotBlank() }
-                    val epData = findEpisodeData(searchTitles, listOfNotNull(title, jpTitle), episode, isDub, year = linkData.year,
-                        doSearch = { anikoto.search(it) },
-                        doLoad = { anikoto.load(it) as? com.lagradost.cloudstream3.AnimeLoadResponse },
-                        sourceTag = "AniKoto"
-                    )
-                    if (epData != null) {
-                        anikoto.loadLinks(epData, false, subtitleCallback, callback)
-                    }
-                } catch (e: Throwable) {
-                    Log.e("RaghavAnime", "[AniKoto] FAILED: ${e.message}")
+            "GoTaku" to {
+                val epData = SourceCache.episodeData("GoTaku", animeKey, isDub, episode) {
+                    resolveGoTaku(searchTitles, targetTitles, episode, isDub, linkData.year)
+                }
+                if (epData != null) {
+                    RaghavGoTaku().loadLinks(epData, false, subs, callback)
                 }
             },
-            {
-                if (aniId <= 0) return@runAllAsync
-                try {
-                    val enma = RaghavEnma()
-                    enma.loadLinksByAnilistId(aniId, title, jpTitle, episode, isDub, subtitleCallback, callback)
-                } catch (e: Throwable) {
-                    Log.e("RaghavAnime", "[Enma] FAILED: ${e.message}")
-                }
+            "AniPM" to {
+                val anipm = RaghavAniPM()
+                anipm.loadLinksByAnilistId(aniId, title, jpTitle, episode, isDub, subs, callback)
             },
-            {
-                try {
-                    val animo = RaghavAnimo()
-                    val searchTitles = listOfNotNull(title, jpTitle).filter { it.isNotBlank() }
-                    val epData = findEpisodeData(searchTitles, listOfNotNull(title, jpTitle), episode, isDub, year = linkData.year,
-                        doSearch = { animo.search(it) },
-                        doLoad = { animo.load(it) as? com.lagradost.cloudstream3.AnimeLoadResponse },
-                        sourceTag = "Animo"
-                    )
-                    if (epData != null) {
-                        animo.loadLinks(epData, false, subtitleCallback, callback)
-                    }
-                } catch (e: Throwable) {
-                    Log.e("RaghavAnime", "[Animo] FAILED: ${e.message}")
-                }
-            },
-            {
-                if (aniId <= 0) return@runAllAsync
-                try {
-                    val anidap = RaghavAnidap()
-                    anidap.loadLinksByAnilistId(aniId, episode, isDub, subtitleCallback, callback)
-                } catch (e: Throwable) {
-                    Log.e("RaghavAnime", "[Anidap] FAILED: ${e.message}")
-                }
-            },
-            {
-                try {
-                    val senshi = RaghavSenshi()
-                    val searchTitles = listOfNotNull(title, jpTitle).filter { it.isNotBlank() }
-                    val epData = findEpisodeData(searchTitles, listOfNotNull(title, jpTitle), episode, isDub, year = linkData.year,
-                        doSearch = { senshi.search(it) },
-                        doLoad = { senshi.load(it) as? com.lagradost.cloudstream3.AnimeLoadResponse },
-                        sourceTag = "Senshi"
-                    )
-                    if (epData != null) {
-                        senshi.loadLinks(epData, false, subtitleCallback, callback)
-                    }
-                } catch (e: Throwable) {
-                    Log.e("RaghavAnime", "[Senshi] FAILED: ${e.message}")
-                }
-            },
-            {
-                if (aniId <= 0) return@runAllAsync
-                try {
-                    val aniNami = RaghavAniNami()
-                    val loadResult = aniNami.load("${aniNami.mainUrl}/anime/$aniId") as? com.lagradost.cloudstream3.AnimeLoadResponse
-                    if (loadResult != null) {
-                        val epList = if (isDub) loadResult.episodes?.get(DubStatus.Dubbed) else loadResult.episodes?.get(DubStatus.Subbed)
-                        val matchedEp = epList?.find { it.episode == episode }
-                        if (matchedEp != null) {
-                            aniNami.loadLinks(matchedEp.data, false, subtitleCallback, callback)
-                        }
-                    }
-                } catch (e: Throwable) {
-                    Log.e("RaghavAnime", "[AniNami] FAILED: ${e.message}")
-                }
-            },
-            {
-                try {
-                    val aniDao = RaghavAniDao()
-                    val searchTitles = listOfNotNull(title, jpTitle).filter { it.isNotBlank() }
-                    val epData = findEpisodeData(searchTitles, listOfNotNull(title, jpTitle), episode, isDub, year = linkData.year,
-                        doSearch = { aniDao.search(it) },
-                        doLoad = { aniDao.load(it) as? com.lagradost.cloudstream3.AnimeLoadResponse },
-                        sourceTag = "AniDao"
-                    )
-                    if (epData != null) {
-                        aniDao.loadLinks(epData, false, subtitleCallback, callback)
-                    }
-                } catch (e: Throwable) {
-                    Log.e("RaghavAnime", "[AniDao] FAILED: ${e.message}")
-                }
-            },
-            {
-                if (aniId <= 0) return@runAllAsync
-                try {
+            "AniChan" to {
+                if (aniId > 0) {
                     val anichan = RaghavAniChan()
-                    anichan.loadLinksByAnilistId(aniId, episode, isDub, subtitleCallback, callback)
-                } catch (e: Throwable) {
-                    Log.e("RaghavAnime", "[AniChan] FAILED: ${e.message}")
+                    anichan.loadLinksByAnilistId(aniId, episode, isDub, subs, callback)
+                }
+            },
+            "Xanime" to {
+                val epData = SourceCache.episodeData("Xanime", animeKey, isDub, episode) {
+                    resolveXanime(searchTitles, targetTitles, episode, isDub, linkData.year)
+                }
+                if (epData != null) {
+                    RaghavXanime().loadLinks(epData, false, subs, callback)
+                }
+            },
+            "Kyren" to {
+                if (aniId > 0) {
+                    val kyren = RaghavKyren()
+                    kyren.loadLinksByAnilistId(aniId, title, episode, isDub, subs, callback)
+                }
+            },
+            "ReAnime" to {
+                if (aniId > 0 || (linkData.malId ?: 0) > 0) {
+                    val reanime = RaghavReAnime()
+                    reanime.loadLinksByAnilistId(aniId, episode, isDub, subs, callback, malId = linkData.malId, sourceName = name)
+                }
+            },
+            "Anv" to {
+                if (aniId > 0) {
+                    val anv = RaghavAnv()
+                    anv.loadLinksByAnilistId(aniId, episode, isDub, subs, callback)
+                }
+            },
+            "AniLight" to {
+                val epData = SourceCache.episodeData("AniLight", animeKey, isDub, episode) {
+                    resolveAniLight(aniId, searchTitles, targetTitles, episode, isDub, linkData.year)
+                }
+                if (epData != null) {
+                    RaghavAniLight().loadLinks(epData, false, subs, callback)
                 }
             },
         )
 
+        val ordered = sources
+            .mapIndexed { idx, src -> Triple(RaghavSourceStats.priority(src.first), idx, src) }
+            .sortedByDescending { it.first }
+            .map { it.third }
+
+        val concurrency = RaghavPerf.sourceConcurrency()
+
+        if (!reuse) {
+            pass.job = loadScope.launch {
+                RaghavPerf.runLimitedAsync(concurrency, ordered.map { (name, task) ->
+                    { runBoundedSource(name, task, pass) }
+                })
+            }
+        } else {
+            pass.links.forEach(rawCallback)
+            pass.subs.forEach(subtitleCallback)
+        }
+
+        val finished = withTimeoutOrNull(MAX_SOURCE_WAIT_MS) { pass.job?.join() }
+        if (finished == null) {
+            pass.job?.cancel()
+        }
+
+        pass.links.forEach(rawCallback)
+        pass.subs.forEach(subtitleCallback)
+
         return true
+    }
+
+    private suspend fun runBoundedSource(tag: String, task: suspend () -> Unit, pass: SourcePass) {
+        val logFailure = { msg: String -> Log.d(TAG, "$tag $msg") }
+        val start = System.currentTimeMillis()
+        val linksBefore = pass.links.size
+        var failure: Throwable? = null
+
+        val succeeded = withTimeoutOrNull(PER_SOURCE_BUDGET_MS) {
+            try {
+                task()
+                true
+            } catch (e: Throwable) {
+                if (e is CancellationException) throw e
+                failure = e
+                false
+            }
+        }
+        if (succeeded == null) {
+            logFailure("hit its per-source budget")
+            RaghavSourceStats.record(tag, false, System.currentTimeMillis() - start)
+            return
+        }
+        if (succeeded) {
+            RaghavSourceStats.record(tag, true, System.currentTimeMillis() - start)
+            return
+        }
+
+        val elapsed = System.currentTimeMillis() - start
+        if (pass.links.size > linksBefore || elapsed >= FAST_FAIL_RETRY_MS) {
+            logFailure("failed after ${elapsed}ms: ${failure?.javaClass?.simpleName}")
+            RaghavSourceStats.record(tag, false, elapsed)
+            return
+        }
+
+        delay(750)
+        var retryFailure: Throwable? = null
+        val retryOk = withTimeoutOrNull(PER_SOURCE_BUDGET_MS) {
+            try {
+                task()
+                true
+            } catch (e: Throwable) {
+                if (e is CancellationException) throw e
+                retryFailure = e
+                false
+            }
+        }
+        if (retryOk != true) {
+            logFailure("retry failed: ${retryFailure?.javaClass?.simpleName}")
+        }
+        RaghavSourceStats.record(tag, retryOk == true, System.currentTimeMillis() - start)
     }
 
     private fun cleanTitle(s: String): String {
@@ -654,6 +745,16 @@ class RaghavAnime : MainAPI() {
         Regex("""season\s*(\d+)""").find(lower)?.let {
             return it.groupValues[1].toIntOrNull()
         }
+        Regex("""season\s*([ivx]+)\b""").find(lower)?.let {
+            return romanToInt(it.groupValues[1])
+        }
+        mapOf(
+            "first" to 1, "second" to 2, "third" to 3, "fourth" to 4,
+            "fifth" to 5, "sixth" to 6, "seventh" to 7, "eighth" to 8,
+            "ninth" to 9, "tenth" to 10, "eleventh" to 11, "twelfth" to 12
+        ).entries.firstOrNull { lower.contains("${it.key} season") }?.let {
+            return it.value
+        }
         Regex("""\bs(\d+)\b""").find(lower)?.let {
             return it.groupValues[1].toIntOrNull()
         }
@@ -666,6 +767,10 @@ class RaghavAnime : MainAPI() {
         Regex("""\s+([ivx]+)\s*$""").find(lower)?.let {
             return romanToInt(it.groupValues[1])
         }
+        Regex("""\s+(\d{1,2})\s*$""").find(lower)?.let {
+            val value = it.groupValues[1].toIntOrNull()
+            if (value != null && value in 1..12) return value
+        }
         return null
     }
 
@@ -673,38 +778,276 @@ class RaghavAnime : MainAPI() {
         return Regex("""\b(19\d{2}|20\d{2})\b""").find(title)?.groupValues?.get(1)?.toIntOrNull()
     }
 
-    private suspend fun findEpisodeData(
+    private suspend fun warmSource(provider: String, animeKey: String, isDub: Boolean, resolve: suspend () -> Map<Int, String>?) {
+        try {
+            SourceCache.warm(provider, animeKey, isDub, resolve)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.d(TAG, "$provider warmup failed: ${e.javaClass.simpleName}")
+        }
+    }
+
+    private fun prefetchSources(kitsuId: Int, anilistId: Int?, title: String, jpTitle: String?, year: Int?) {
+        if (kitsuId <= 0 || title.isBlank()) return
+        val animeKey = kitsuId.toString()
+        val titles = listOfNotNull(title, jpTitle).filter { it.isNotBlank() }
+        val targets = listOfNotNull(title, jpTitle)
+        val aniId = anilistId ?: 0
+
+        prefetchJob?.cancel()
+        prefetchJob = prefetchScope.launch {
+            RaghavPerf.inBackground {
+                delay(750)
+                val warmWebViews = RaghavPerf.allowsWebViewWarmup()
+                for (isDub in listOf(false, true)) {
+                    if (!isActive) return@inBackground
+                    val tasks = mutableListOf<suspend () -> Unit>(
+                        { warmSource("2DHive", animeKey, isDub) { resolveTwoDHive(titles, targets, null, isDub, year)?.episodes } },
+                        { warmSource("AniKoto", animeKey, isDub) { resolveAniKoto(titles, targets, null, isDub, year)?.episodes } },
+                        { warmSource("GoTaku", animeKey, isDub) { resolveGoTaku(titles, targets, null, isDub, year)?.episodes } },
+                        { warmSource("Xanime", animeKey, isDub) { resolveXanime(titles, targets, null, isDub, year)?.episodes } },
+                        { warmSource("AniSuge", animeKey, isDub) { resolveAniSuge(titles, targets, null, isDub, year)?.episodes } },
+                        { warmSource("AniLight", animeKey, isDub) { resolveAniLight(aniId, titles, targets, null, isDub, year)?.episodes } }
+                    )
+                    if (aniId > 0) {
+                        if (warmWebViews) tasks.add { RaghavAniChan().warm() }
+                    }
+                    RaghavPerf.runLimitedAsync(RaghavPerf.prefetchConcurrency(), tasks)
+                }
+            }
+        }
+    }
+
+    private fun matchFrom(loadResult: com.lagradost.cloudstream3.AnimeLoadResponse, episode: Int?, isDub: Boolean): SourceCache.Match? {
+        val epList = loadResult.episodes?.get(if (isDub) DubStatus.Dubbed else DubStatus.Subbed)
+        val map = episodeMap(epList) ?: return null
+        return SourceCache.Match(map, episode != null && map.containsKey(episode))
+    }
+
+    private fun episodeMap(epList: List<Episode>?): Map<Int, String>? {
+        if (epList.isNullOrEmpty()) return null
+        val map = epList.mapNotNull { e -> e.episode?.let { it to e.data } }.toMap()
+        return map.ifEmpty { null }
+    }
+
+    private suspend fun resolveAniSuge(titles: List<String>, targets: List<String>, episode: Int?, isDub: Boolean, year: Int?): SourceCache.Match? {
+        val aniSuge = AniSugeProvider()
+        return findEpisodeMap(titles, targets, episode, isDub, year,
+            doSearch = { aniSuge.search(it) },
+            doLoad = { aniSuge.load(it) as? com.lagradost.cloudstream3.AnimeLoadResponse },
+            sourceTag = "AniSuge")
+    }
+
+    private suspend fun resolveTwoDHive(titles: List<String>, targets: List<String>, episode: Int?, isDub: Boolean, year: Int?): SourceCache.Match? {
+        val twoDHive = RaghavTwoDHive()
+        return findEpisodeMap(titles, targets, episode, isDub, year,
+            doSearch = { twoDHive.search(it) },
+            doLoad = { twoDHive.load(it) as? com.lagradost.cloudstream3.AnimeLoadResponse },
+            sourceTag = "2DHive")
+    }
+
+    private suspend fun resolveAniKoto(titles: List<String>, targets: List<String>, episode: Int?, isDub: Boolean, year: Int?): SourceCache.Match? {
+        val anikoto = RaghavAnikoto()
+        return findEpisodeMap(titles, targets, episode, isDub, year,
+            doSearch = { anikoto.search(it) },
+            doLoad = { anikoto.load(it) as? com.lagradost.cloudstream3.AnimeLoadResponse },
+            sourceTag = "AniKoto")
+    }
+
+    private suspend fun resolveGoTaku(titles: List<String>, targets: List<String>, episode: Int?, isDub: Boolean, year: Int?): SourceCache.Match? {
+        val gotaku = RaghavGoTaku()
+        val epKey = if (isDub) DubStatus.Dubbed else DubStatus.Subbed
+        val cleanedTargets = targets.map { cleanTitle(it) }
+        val targetSeasonNum = targets.firstNotNullOfOrNull { extractSeasonNumber(it) }
+
+        val searches = if (titles.isEmpty()) {
+            emptyList()
+        } else {
+            coroutineScope {
+                titles.map { t ->
+                    async {
+                        searchTitle(t) { q -> gotaku.search(q) }
+                    }
+                }.awaitAll()
+            }
+        }
+        val anySearchFailed = searches.any { it == null }
+
+        data class Cand(val result: SearchResponse, val score: Int)
+
+        val candidates = mutableListOf<Cand>()
+        for (results in searches) {
+            for (r in results.orEmpty()) {
+                val nameScore = titleMatchScore(cleanTitle(r.name), cleanedTargets)
+                val otherName = (r as? AnimeSearchResponse)?.otherName
+                val otherScore = otherName?.let { titleMatchScore(cleanTitle(it), cleanedTargets) } ?: 0
+                val score = maxOf(nameScore, otherScore)
+                if (score == 0) continue
+                val candSeason = extractSeasonNumber(r.name)
+                    ?: otherName?.let { extractSeasonNumber(it) }
+                val seasonOk = when {
+                    targetSeasonNum != null && candSeason != null -> candSeason == targetSeasonNum
+                    targetSeasonNum != null -> targetSeasonNum == 1 && score == 2
+                    candSeason != null -> candSeason == 1
+                    else -> true
+                }
+                if (!seasonOk) continue
+                var total = score * 10
+                val candYear = (r as? AnimeSearchResponse)?.year
+                if (year != null && candYear != null && Math.abs(candYear - year) <= 1) total += 5
+                candidates.add(Cand(r, total))
+            }
+        }
+        val ordered = candidates.distinctBy { it.result.url }.sortedByDescending { it.score }
+
+        var fallback: Map<Int, String>? = null
+        var loadTried = 0
+        var openedAny = false
+        for (cand in ordered) {
+            loadTried++
+            val loadResult = try {
+                gotaku.load(cand.result.url) as? com.lagradost.cloudstream3.AnimeLoadResponse
+            } catch (e: Throwable) {
+                if (e is CancellationException) throw e
+                null
+            } ?: continue
+            openedAny = true
+            val map = episodeMap(loadResult.episodes?.get(epKey)) ?: continue
+            if (fallback == null) fallback = map
+            if (episode == null || map.containsKey(episode)) {
+                return SourceCache.Match(map, episode != null)
+            }
+        }
+        if (fallback != null) return SourceCache.Match(fallback, false)
+        if ((loadTried > 0 && !openedAny) || anySearchFailed) {
+            throw IllegalStateException("GoTaku is unreachable right now")
+        }
+        return null
+    }
+
+    private suspend fun resolveXanime(titles: List<String>, targets: List<String>, episode: Int?, isDub: Boolean, year: Int?): SourceCache.Match? {
+        val xanime = RaghavXanime()
+        return findEpisodeMap(titles, targets, episode, isDub, year,
+            doSearch = { xanime.search(it) },
+            doLoad = { xanime.load(it) as? com.lagradost.cloudstream3.AnimeLoadResponse },
+            sourceTag = "Xanime")
+    }
+
+    private suspend fun resolveAniLight(aniId: Int, titles: List<String>, targets: List<String>, episode: Int?, isDub: Boolean, year: Int?): SourceCache.Match? {
+        val anilight = RaghavAniLight()
+        if (aniId > 0) {
+            for (t in titles) {
+                val hit = try {
+                    RaghavAniLightApi.search(t).firstOrNull { it.anilistId == aniId && !it.slug.isNullOrBlank() }
+                } catch (e: Throwable) {
+                    if (e is CancellationException) throw e
+                    null
+                } ?: continue
+                val loadResult = try {
+                    anilight.load("${anilight.mainUrl}/anime/${hit.slug}") as? com.lagradost.cloudstream3.AnimeLoadResponse
+                } catch (e: Throwable) {
+                    if (e is CancellationException) throw e
+                    null
+                }
+                if (loadResult != null) {
+                    val map = episodeMap(loadResult.episodes?.get(if (isDub) DubStatus.Dubbed else DubStatus.Subbed))
+                    if (map != null && (episode == null || map.containsKey(episode))) {
+                        return SourceCache.Match(map, episode != null)
+                    }
+                }
+            }
+        }
+        return findEpisodeMap(titles, targets, episode, isDub, year,
+            doSearch = { anilight.search(it) },
+            doLoad = { anilight.load(it) as? com.lagradost.cloudstream3.AnimeLoadResponse },
+            sourceTag = "AniLight")
+    }
+
+    private fun titleMatchScore(cleaned: String, cleanedTargets: List<String>): Int {
+        if (cleaned.isBlank()) return 0
+        if (cleanedTargets.contains(cleaned)) return 2
+        if (cleaned.length >= 4 && cleanedTargets.any { tgt -> tgt.contains(cleaned) || cleaned.contains(tgt) }) return 1
+        return 0
+    }
+
+    private fun searchFallbacks(title: String): List<String> {
+        val out = mutableListOf<String>()
+        val base = title.substringBefore(':').trim()
+        if (base.length >= 3 && !base.equals(title, ignoreCase = true)) out.add(base)
+        val words = title.split(' ').filter { it.isNotBlank() }
+        if (words.size > 4) out.add(words.take(4).joinToString(" "))
+        val first = words.firstOrNull()?.trim()?.trim { !it.isLetterOrDigit() } ?: ""
+        if (first.length >= 4 && !first.equals(title, ignoreCase = true) &&
+            out.none { it.equals(first, ignoreCase = true) }) out.add(first)
+        return out
+    }
+
+    private suspend fun searchTitle(
+        query: String,
+        doSearch: suspend (String) -> List<SearchResponse>
+    ): List<SearchResponse>? {
+        return try {
+            val direct = doSearch(query)
+            if (direct.isNotEmpty()) {
+                direct
+            } else {
+                var found = emptyList<SearchResponse>()
+                for (alt in searchFallbacks(query)) {
+                    try {
+                        val altResults = doSearch(alt)
+                        if (altResults.isNotEmpty()) {
+                            found = altResults
+                            break
+                        }
+                    } catch (e: Throwable) {
+                        if (e is CancellationException) throw e
+                    }
+                }
+                found
+            }
+        } catch (e: Throwable) {
+            if (e is CancellationException) throw e
+            null
+        }
+    }
+
+    private suspend fun findEpisodeMap(
         searchTitles: List<String>,
         targetTitles: List<String>,
-        episode: Int,
+        episode: Int?,
         isDub: Boolean,
         year: Int?,
         doSearch: suspend (String) -> List<SearchResponse>,
         doLoad: suspend (String) -> com.lagradost.cloudstream3.AnimeLoadResponse?,
-        dubKey: com.lagradost.cloudstream3.DubStatus = com.lagradost.cloudstream3.DubStatus.Dubbed,
-        subKey: com.lagradost.cloudstream3.DubStatus = com.lagradost.cloudstream3.DubStatus.Subbed,
-        sourceTag: String = "Source"
-    ): String? {
+        sourceTag: String = "Source",
+        strictSeason: Boolean = false
+    ): SourceCache.Match? {
         val cleanedTargets = targetTitles.map { cleanTitle(it) }
-        val epKey = if (isDub) dubKey else subKey
+        val epKey = if (isDub) DubStatus.Dubbed else DubStatus.Subbed
 
         val targetSeasonNum = targetTitles.firstNotNullOfOrNull { extractSeasonNumber(it) }
 
-        data class Candidate(val combinedScore: Int, val titleScore: Int, val result: SearchResponse)
+        data class Candidate(val combinedScore: Int, val titleScore: Int, val result: SearchResponse, val seasonMatches: Boolean)
+
+        val searches = if (searchTitles.isEmpty()) {
+            emptyList()
+        } else {
+            coroutineScope {
+                searchTitles.map { t ->
+                    async {
+                        searchTitle(t, doSearch)
+                    }
+                }.awaitAll()
+            }
+        }
+        val anySearchFailed = searches.any { it == null }
 
         val allCandidates = mutableListOf<Candidate>()
-        for (t in searchTitles) {
-            val searchResults = try { doSearch(t) } catch (e: Throwable) {
-                Log.e("RaghavAnime", "[$sourceTag] search failed for '$t': ${e.message}")
-                continue
-            }
-            for (r in searchResults) {
+        for (searchResults in searches) {
+            for (r in searchResults.orEmpty()) {
                 val c = cleanTitle(r.name)
-                val titleScore = when {
-                    cleanedTargets.contains(c) -> 2
-                    cleanedTargets.any { tgt -> tgt.contains(c) || c.contains(tgt) } -> 1
-                    else -> 0
-                }
+                val titleScore = titleMatchScore(c, cleanedTargets)
                 if (titleScore == 0) continue
 
                 val candSeasonNum = extractSeasonNumber(r.name)
@@ -713,27 +1056,63 @@ class RaghavAnime : MainAPI() {
                 val seasonScore = if (targetSeasonNum != null && candSeasonNum == targetSeasonNum) 1 else 0
 
                 val combinedScore = titleScore * 10 + yearScore * 5 + seasonScore * 3
-                allCandidates.add(Candidate(combinedScore, titleScore, r))
-            }
-        }
-
-        if (allCandidates.isEmpty()) return null
-
-        allCandidates.sortByDescending { it.combinedScore }
-
-        for (cand in allCandidates) {
-            if (cand.titleScore < 2) break
-            try {
-                val loadResult = doLoad(cand.result.url) ?: continue
-                val ep = loadResult.episodes?.get(epKey)?.find { it.episode == episode }
-                if (ep != null) {
-                    return ep.data
+                val seasonMatches = if (!strictSeason) true else when {
+                    targetSeasonNum != null && candSeasonNum != null -> candSeasonNum == targetSeasonNum
+                    targetSeasonNum != null -> false
+                    candSeasonNum != null -> candSeasonNum == 1
+                    else -> true
                 }
-            } catch (e: Throwable) {
-                Log.e("RaghavAnime", "[$sourceTag] load failed for '${cand.result.name}': ${e.message}")
+                allCandidates.add(Candidate(combinedScore, titleScore, r, seasonMatches))
             }
         }
 
+        val ordered = allCandidates
+            .distinctBy { it.result.url }
+            .sortedByDescending { it.combinedScore }
+
+        var fallback: Map<Int, String>? = null
+        var deferredFallback: Map<Int, String>? = null
+        var loadTried = 0
+        var openedAny = false
+        phaseLoop@ for (matchedPhase in listOf(true, false)) {
+            for (tier in 2 downTo 1) {
+                for (cand in ordered) {
+                    if (cand.titleScore != tier) continue
+                    if (cand.seasonMatches != matchedPhase) continue
+                    if (matchedPhase && tier == 1) {
+                        val candSeasonNum = extractSeasonNumber(cand.result.name)
+                        val candYear = extractYear(cand.result.name)
+                        if (targetSeasonNum != null && candSeasonNum != null && candSeasonNum != targetSeasonNum) continue
+                        if (targetSeasonNum == null && candSeasonNum != null && candSeasonNum > 1) continue
+                        if (year != null && candYear != null && Math.abs(candYear - year) > 1) continue
+                    }
+                    loadTried++
+                    val loadResult = try {
+                        doLoad(cand.result.url)
+                    } catch (e: Throwable) {
+                        if (e is CancellationException) throw e
+                        null
+                    } ?: continue
+                    openedAny = true
+                    val map = episodeMap(loadResult.episodes?.get(epKey)) ?: continue
+                    if (matchedPhase) {
+                        if (fallback == null) fallback = map
+                        if (episode == null || map.containsKey(episode)) {
+                            return SourceCache.Match(map, episode != null)
+                        }
+                    } else if (deferredFallback == null) {
+                        deferredFallback = map
+                        break@phaseLoop
+                    }
+                }
+            }
+        }
+
+        if (fallback != null) return SourceCache.Match(fallback, false)
+        if (deferredFallback != null && episode != null) return SourceCache.Match(deferredFallback, false)
+        if ((loadTried > 0 && !openedAny) || anySearchFailed) {
+            throw IllegalStateException("$sourceTag is unreachable right now")
+        }
         return null
     }
 
@@ -751,6 +1130,11 @@ class RaghavAnime : MainAPI() {
     companion object {
         var hasShownThisSession = false
         private val homePageCache = mutableMapOf<String, List<KitsuMedia>>()
+        private const val TAG = "RaghavAnime"
+        private const val MAX_SOURCE_WAIT_MS = 35_000L
+        private const val PASS_TTL_MS = 10 * 60 * 1000L
+        private const val PER_SOURCE_BUDGET_MS = 30_000L
+        private const val FAST_FAIL_RETRY_MS = 3_000L
     }
 }
 

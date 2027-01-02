@@ -35,7 +35,7 @@ internal const val PLAY_UA =
 internal fun NiceResponse.close() {
     try {
         okhttpResponse.close()
-    } catch (_: Exception) {}
+    } catch (e: Exception) { Log.d("PlayNet", "response close failed: ${e.javaClass.simpleName}") }
 }
 
 internal object PlayNet {
@@ -57,7 +57,7 @@ internal object PlayNet {
         repeat(attempts) { i ->
             try {
                 block()?.let { return it }
-            } catch (_: Exception) {}
+            } catch (e: Exception) { Log.d("PlayNet", "retry attempt failed: ${e.javaClass.simpleName}") }
             if (i < attempts - 1) delay(gapMs)
         }
         return null
@@ -228,18 +228,35 @@ internal object PlayNet {
         url
     }
 
+    suspend fun playlistMaxHeight(url: String, headers: Map<String, String> = emptyMap()): Int {
+        val text = try {
+            app.get(url, headers = headers, timeout = 8L).text
+        } catch (_: Exception) {
+            return 0
+        }
+        if (!text.startsWith("#EXTM3U")) return 0
+        var maxHeight = 0
+        for (m in Regex("""RESOLUTION=(\d+)x(\d+)""").findAll(text)) {
+            val h = m.groupValues[2].toIntOrNull() ?: continue
+            if (h > maxHeight) maxHeight = h
+        }
+        return maxHeight
+    }
+
     fun getIndexQuality(str: String?): Int {
         if (str.isNullOrBlank()) return Qualities.Unknown.value
         Regex("""(\d{3,4})\s*[pP]""").find(str)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { return it }
         val lower = str.lowercase()
-
-        Regex("""\b(2160|1440|1080|720|480|360)\b(?!\s*(?:mb|gb|kb|tb))""").find(lower)
-            ?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { return it }
+        val collapsed = lower.replace(Regex("""\s+"""), " ")
         return when {
-            lower.contains("8k") -> 4320
-            lower.contains("4k") || lower.contains("uhd") -> 2160
-            lower.contains("2k") -> 1440
-            else -> Qualities.Unknown.value
+            collapsed.contains("8k") -> 4320
+            collapsed.contains("4k") || collapsed.contains("uhd") ||
+                collapsed.contains("ultra hd") -> 2160
+            collapsed.contains("full hd") || collapsed.contains("1080") -> 1080
+            collapsed.contains("hd") && !collapsed.contains("uhd") -> 720
+            collapsed.contains("2k") -> 1440
+            else -> Regex("""\b(2160|1440|1080|720|480|360)\b(?!\s*(?:mb|gb|kb|tb))""").find(lower)
+                ?.groupValues?.getOrNull(1)?.toIntOrNull() ?: Qualities.Unknown.value
         }
     }
 
@@ -629,7 +646,7 @@ internal object PlayNet {
                 val res = app.get(url, headers = h, timeout = 8L)
                 code = res.code
                 res.close()
-            } catch (_: Exception) {}
+            } catch (e: Exception) { Log.d("PlayNet", "serve probe failed: ${e.javaClass.simpleName}") }
             val refused = code != null && code in refusedCodes
             if (!refused && code != null && code in 200..399) {
                 if (verifiedUrls.size > 600) verifiedUrls.clear()
@@ -797,7 +814,7 @@ internal object PlayNet {
                 collected.add(link)
             }
             emitChecked(site, label, quality, collected, callback)
-        } catch (_: Exception) {}
+        } catch (e: Exception) { Log.d("PlayNet", "site extractor failed: ${e.javaClass.simpleName}") }
     }
 
     fun extractorFor(url: String): ExtractorApi? {
@@ -839,7 +856,7 @@ internal object PlayNet {
             val collected = mutableListOf<ExtractorLink>()
             api.getUrl(url, referer, subtitleCallback) { collected.add(it) }
             emitChecked(site, label, quality, collected, callback)
-        } catch (_: Exception) {}
+        } catch (e: Exception) { Log.d("PlayNet", "own extractor failed: ${e.javaClass.simpleName}") }
     }
 
     private suspend fun emitChecked(

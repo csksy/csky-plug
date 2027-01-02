@@ -2,6 +2,7 @@ package com.justplay
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.annotation.JsonProperty
+import com.lagradost.api.Log
 import com.lagradost.cloudstream3.SubtitleFile
 import com.lagradost.cloudstream3.app
 import com.lagradost.cloudstream3.utils.AppUtils
@@ -132,7 +133,7 @@ internal object NetNaijaSite {
             val xUser = response.headers["x-user"] ?: return
             if (xUser.isBlank()) return
             JSONObject(xUser).optString("token").takeIf { it.isNotBlank() }?.let { token = it }
-        } catch (_: Exception) {}
+        } catch (e: Exception) { Log.d("NetNaija", "token parse failed: ${e.javaClass.simpleName}") }
     }
 
     private suspend fun ensureToken(site: String): String? {
@@ -272,7 +273,8 @@ internal object NetNaijaSite {
                 val resource = statement.optJSONObject(0)?.optString("Resource")?.takeUnless { it.isBlank() } ?: continue
                 val trimmed = resource.trimEnd('*', '/')
                 return if (trimmed.endsWith(".mpd", true)) trimmed else "$trimmed/index.mpd"
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                Log.d("NetNaija", "policy parse failed: ${e.javaClass.simpleName}")
             }
         }
         return null
@@ -676,12 +678,12 @@ internal object NetNaijaSite {
                                             )
                                         }
                                     }
-                                } catch (_: Exception) {}
+                                } catch (e: Exception) { Log.d("NetNaija", "caption fetch failed: ${e.javaClass.simpleName}") }
                             }
-                        } catch (_: Exception) {}
+                        } catch (e: Exception) { Log.d("NetNaija", "dub stream failed: ${e.javaClass.simpleName}") }
                     }
                 }
             }
-        } catch (_: Exception) {}
+        } catch (e: Exception) { Log.d("NetNaija", "resolve failed: ${e.javaClass.simpleName}") }
     }
 }

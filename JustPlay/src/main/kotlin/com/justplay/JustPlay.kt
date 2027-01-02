@@ -1,11 +1,14 @@
 package com.justplay
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
+import com.lagradost.api.Log
 import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.utils.AppUtils.parseJson
 import com.lagradost.cloudstream3.utils.AppUtils.toJson
 import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.lagradost.cloudstream3.utils.ExtractorLinkType
+import okhttp3.Interceptor
+import com.raghav.donation.DonationManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -82,7 +85,7 @@ class JustPlay : MainAPI() {
                 val dispatcher = app.baseClient.dispatcher
                 if (dispatcher.maxRequestsPerHost < 40) dispatcher.maxRequestsPerHost = 40
                 if (dispatcher.maxRequests < 200) dispatcher.maxRequests = 200
-            } catch (_: Exception) {}
+            } catch (e: Exception) { Log.d("JustPlay", "client widen failed: ${e.javaClass.simpleName}") }
         }
 
         fun siteEnabled(id: String): Boolean = try {
@@ -157,7 +160,7 @@ class JustPlay : MainAPI() {
         fun setConcurrency(value: Int) {
             try {
                 CloudStreamApp.setKey(KEY_CONCURRENCY, value.coerceIn(6, 40))
-            } catch (_: Exception) {}
+            } catch (e: Exception) { Log.d("JustPlay", "save concurrency failed: ${e.javaClass.simpleName}") }
         }
 
         fun liveSportsEnabled(): Boolean = try {
@@ -175,13 +178,13 @@ class JustPlay : MainAPI() {
         fun setLiveSports(on: Boolean) {
             try {
                 CloudStreamApp.setKey(KEY_LIVE_SPORTS, on)
-            } catch (_: Exception) {}
+            } catch (e: Exception) { Log.d("JustPlay", "save live sports failed: ${e.javaClass.simpleName}") }
         }
 
         fun setLiveSportsTop(onTop: Boolean) {
             try {
                 CloudStreamApp.setKey(KEY_LIVE_SPORTS_TOP, onTop)
-            } catch (_: Exception) {}
+            } catch (e: Exception) { Log.d("JustPlay", "save live sports position failed: ${e.javaClass.simpleName}") }
         }
 
         fun homeRowOrder(): List<String> = try {
@@ -207,7 +210,7 @@ class JustPlay : MainAPI() {
             try {
                 CloudStreamApp.setKey(KEY_ROW_ORDER, order.joinToString(","))
                 CloudStreamApp.setKey(KEY_ROW_HIDDEN, hidden.joinToString(","))
-            } catch (_: Exception) {}
+            } catch (e: Exception) { Log.d("JustPlay", "save home rows failed: ${e.javaClass.simpleName}") }
         }
 
         fun orderedHomeRows(): List<HomeRow> {
@@ -221,13 +224,13 @@ class JustPlay : MainAPI() {
         fun setDownloadOnly(on: Boolean) {
             try {
                 CloudStreamApp.setKey(KEY_DL_ONLY, on)
-            } catch (_: Exception) {}
+            } catch (e: Exception) { Log.d("JustPlay", "save download only failed: ${e.javaClass.simpleName}") }
         }
 
         fun setStreamOnly(on: Boolean) {
             try {
                 CloudStreamApp.setKey(KEY_STREAM_ONLY, on)
-            } catch (_: Exception) {}
+            } catch (e: Exception) { Log.d("JustPlay", "save stream only failed: ${e.javaClass.simpleName}") }
         }
     }
 
@@ -263,7 +266,11 @@ class JustPlay : MainAPI() {
         }
     }
 
+    override fun getVideoInterceptor(link: ExtractorLink): Interceptor? =
+        BingeSite.decryptInterceptor()
+
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
+        DonationManager.checkAndShow()
         prefetchNetMirror()
         val data = request.data
         if (data == LIVE_ROW) {
@@ -609,8 +616,11 @@ class JustPlay : MainAPI() {
                 held.clear()
                 out
             }
-            batch.sortedWith(compareBy({ it.type == ExtractorLinkType.VIDEO }, { -it.quality }))
-                .forEach(callback)
+            val sorted = batch.sortedWith(
+                compareBy<ExtractorLink> { it.type == ExtractorLinkType.VIDEO }
+                    .thenByDescending { it.quality }
+            )
+            sorted.forEach(callback)
         }
 
         val guardedCallback: (ExtractorLink) -> Unit = label@{ link ->
@@ -634,7 +644,7 @@ class JustPlay : MainAPI() {
                                 site.invoke(res, subtitleCallback, guardedCallback)
                             }
                         }
-                    } catch (_: Exception) {}
+                    } catch (e: Exception) { Log.d("JustPlay", "site invoke failed: ${e.javaClass.simpleName}") }
                 }
             }
             val flusher = launch {

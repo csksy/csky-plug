@@ -1,40 +1,40 @@
 package com.laddu100.raghavanime
 
 import android.content.Context
-import androidx.appcompat.app.AppCompatActivity
+import com.lagradost.api.Log
 import com.lagradost.cloudstream3.plugins.CloudstreamPlugin
 import com.lagradost.cloudstream3.plugins.Plugin
-import com.laddu100.raghavanime.settings.SettingsFragment
+import kotlinx.coroutines.launch
 
 @CloudstreamPlugin
 class RaghavAnimePlugin : Plugin() {
     override fun load(context: Context) {
 
-        Miruro.context = context
+        RaghavAniChanWeb.init(context)
 
-        initAniDbCFBypass(context)
-
-        initAnidapCFBypass(context)
-
-        initSenshiCFBypass(context)
-
-        EnmaDecryptor.setContext(context)
-        EnmaDecryptor.startInit()
-
-        registerMainAPI(RaghavAnime())
+        val api = RaghavAnime()
+        registerMainAPI(api)
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+            runCatching { api.warmHome() }.onFailure {
+                Log.d("RaghavAnimePlugin", "home warmup failed: ${it.javaClass.simpleName}")
+            }
+        }
 
         registerExtractorAPI(MiruroMegaPlay())
         registerExtractorAPI(MiruroVidWish())
+        registerExtractorAPI(VidTubeExtractor())
 
         registerExtractorAPI(AniWavesEchoVideo())
         registerExtractorAPI(AniWavesFilemoon())
         registerExtractorAPI(AniWavesMyVidPlay())
 
+        registerExtractorAPI(KwikExtractor())
+
         this.openSettings = { ctx ->
-            val activity = ctx as? AppCompatActivity
-            if (activity != null) {
-                val frag = SettingsFragment()
-                frag.show(activity.supportFragmentManager, "RaghavAnimeSettings")
+            try {
+                RaghavAnimeSettings.show(ctx)
+            } catch (e: Exception) {
+                Log.d("RaghavAnimePlugin", "settings open failed: ${e.javaClass.simpleName}")
             }
         }
     }
